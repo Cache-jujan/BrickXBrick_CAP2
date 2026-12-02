@@ -17,7 +17,8 @@ import { Redirect, Stack, router, useFocusEffect, useLocalSearchParams } from "e
 import { useOnNewNotifications } from "@/lib/notification-events";
 
 import { COLORS } from "@/constants/expense-flow-colors";
-import { submitTaskProgress, type AssignedTask } from "@/lib/api";
+import { fetchTaskProgressHistory, submitTaskProgress, type AssignedTask, type ProgressHistoryEntry } from "@/lib/api";
+import { type ChipTone } from "@/components/status-chip";
 import { loadAssignedTasks } from "@/lib/cached-api";
 import { savedAtLabel } from "@/lib/sync/offline-cache";
 import { getSession } from "@/lib/auth";
@@ -82,6 +83,8 @@ export default function SiteManagerTaskDetailScreen() {
   const scrollRef = useRef<ScrollView>(null);
   // How many tasks in this task's project are still unfinished for this SM.
   const [projectPending, setProjectPending] = useState<number | null>(null);
+  // Every photo sent for this task and what the PM decided. null = not loaded (offline or failed).
+  const [history, setHistory] = useState<ProgressHistoryEntry[] | null>(null);
 
   const loadLocal = useCallback(() => {
     setQueued((getPendingTaskUpdateForTask(id) as QueuedUpdate | null) ?? null);
@@ -108,6 +111,10 @@ export default function SiteManagerTaskDetailScreen() {
           (item) => item.projectname === matchingTask.projectname && item.status !== "Completed"
         ).length
       );
+      // The history is a nice-to-have: a failure (or being offline) just leaves it out.
+      if (!result.fromCache) {
+        fetchTaskProgressHistory(id).then(setHistory).catch(() => {});
+      }
     } catch (err) {
       // Offline refresh: keep showing the task that is already on screen, so the
       // form (and "Queue Update") stays usable. Only a first load shows a
@@ -376,6 +383,34 @@ export default function SiteManagerTaskDetailScreen() {
               </View>
             )}
 
+            <View style={styles.historyCard}>
+              <Text style={styles.historyTitle}>{t("sm.history_title")}</Text>
+              {history === null ? (
+                <Text style={styles.historyEmpty}>{t("sm.history_unavailable")}</Text>
+              ) : history.length === 0 ? (
+                <Text style={styles.historyEmpty}>{t("sm.history_empty")}</Text>
+              ) : (
+                history.map((entry) => {
+                  const verdict = historyVerdict(entry.reviewstatus);
+                  return (
+                    <View key={entry.logid} style={styles.historyRow}>
+                      {entry.photoevidenceurl ? <Image source={{ uri: entry.photoevidenceurl }} style={styles.historyThumb} /> : null}
+                      <View style={styles.historyBody}>
+                        <StatusChip label={t(verdict.key)} tone={verdict.tone} />
+                        <Text style={styles.historyMeta}>{t("review.submitted", { date: formatDate(entry.createdat) })}</Text>
+                        {entry.reviewreason ? <Text style={styles.historyReason}>{entry.reviewreason}</Text> : null}
+                        {entry.reviewedat ? (
+                          <Text style={styles.historyMeta}>
+                            {t("sm.history_reviewed", { name: entry.reviewedbyname || "—", date: formatDate(entry.reviewedat) })}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
             {evidenceUrl && (
               <View style={styles.evidenceCard}>
                 <Text style={styles.evidenceTitle}>
@@ -501,8 +536,24 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+// The label key and colour for a submission's verdict in the history list.
+function historyVerdict(reviewStatus: string): { key: string; tone: ChipTone } {
+  if (reviewStatus === "Acknowledged") return { key: "sm.history_accepted", tone: "success" };
+  if (reviewStatus === "Flagged") return { key: "sm.history_flagged", tone: "error" };
+  if (reviewStatus === "Pending Review") return { key: "sm.history_pending", tone: "amber" };
+  return { key: "sm.history_other", tone: "neutral" };
+}
+
 const styles = StyleSheet.create({
   safeArea: { backgroundColor: COLORS.bg, flex: 1 },
+  historyCard: { backgroundColor: COLORS.card, borderColor: COLORS.border, borderRadius: 16, borderWidth: 1, marginTop: 14, padding: 16 },
+  historyTitle: { color: COLORS.heading, fontSize: 15, fontWeight: "700" },
+  historyEmpty: { color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 8 },
+  historyRow: { borderTopColor: COLORS.border, borderTopWidth: 1, flexDirection: "row", gap: 12, marginTop: 12, paddingTop: 12 },
+  historyThumb: { backgroundColor: "#EEE7DE", borderRadius: 8, height: 64, width: 64 },
+  historyBody: { flex: 1, gap: 4 },
+  historyMeta: { color: COLORS.muted, fontSize: 12 },
+  historyReason: { color: "#8C2D24", fontSize: 13, lineHeight: 19 },
   keyboardAvoider: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },
   title: { color: COLORS.heading, fontSize: 28, fontWeight: "800", lineHeight: 34 },

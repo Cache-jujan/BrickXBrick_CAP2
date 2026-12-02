@@ -792,3 +792,26 @@ export async function markAllNotificationsRead() {
   const res = await apiFetch(`${API_URL}/api/notifications/read-all`, { method: "PATCH", headers: authHeaders() });
   return readJson(res, "Failed to mark all notifications read");
 }
+/** One photo the Site Manager sent for a task, and what the Project Manager decided. */
+export type ProgressHistoryEntry = {
+  logid: string;
+  photoevidenceurl: string | null;
+  note: string | null;
+  reviewstatus: "Pending Review" | "Acknowledged" | "Flagged" | string;
+  reviewreason: string | null;
+  reviewedat: string | null;
+  createdat: string;
+  reviewedbyname: string | null;
+};
+
+/** Every submission for a task, newest first (the Site Manager assigned to it may read this). */
+export async function fetchTaskProgressHistory(taskId: string): Promise<ProgressHistoryEntry[]> {
+  const res = await apiFetch(`${API_URL}/api/tasks/${taskId}/progress-history`, {
+    headers: authHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load submission history (${res.status})`);
+  }
+  return data;
+}

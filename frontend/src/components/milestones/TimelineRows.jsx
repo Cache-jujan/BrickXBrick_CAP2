@@ -130,7 +130,7 @@ function TaskRow({ task, milestone, schedule, range, canHover, canManage, onHove
   );
 }
 
-export function MilestoneGroup({ milestone, expanded, onToggle, openTaskKey, onToggleTask, schedule, range, canHover, canManage, hasSiteManager, onHover, onLeave, onAddTask, onCompleteTask, onOpenDocuments, onDropFiles }) {
+export function MilestoneGroup({ milestone, expanded, onToggle, openTaskKey, onToggleTask, schedule, range, canHover, canManage, hasSiteManager, onHover, onLeave, onAddTask, onCompleteTask, onOpenDocuments, onDropFiles, hideCompleted = false }) {
   const { t, tv, formatDate } = useLocale();
   const uid = useId();
   const tasksId = `${uid}-tasks`;
@@ -138,6 +138,9 @@ export function MilestoneGroup({ milestone, expanded, onToggle, openTaskKey, onT
   const meta = statusMeta(milestone.status);
   const tasks = milestone.tasks || [];
   const doneCount = tasks.filter((task) => task.status === "Completed").length;
+  // "Hide completed" only drops rows; the counts and percentage still use every task.
+  const shownTasks = hideCompleted ? tasks.filter((task) => task.status !== "Completed") : tasks;
+  const allHidden = hideCompleted && tasks.length > 0 && shownTasks.length === 0;
   const status = tv("status", STATUS_META[milestone.status] ? milestone.status : "Pending");
   const due = t("ms.due", { date: formatDue(milestone, formatDate, SHORT_DATE) });
   const metaText = tasks.length === 0
@@ -171,7 +174,7 @@ export function MilestoneGroup({ milestone, expanded, onToggle, openTaskKey, onT
       </div>
       {expanded && (
         <div className="tl-tasks" id={tasksId}>
-          {tasks.map((task) => {
+          {shownTasks.map((task) => {
             const key = String(task.taskid ?? task.taskname);
             return (
               <TaskRow
@@ -192,9 +195,9 @@ export function MilestoneGroup({ milestone, expanded, onToggle, openTaskKey, onT
               />
             );
           })}
-          {tasks.length === 0 && (
+          {(tasks.length === 0 || allHidden) && (
             <div className="tl-row tl-note-row">
-              <div className="tl-label tl-note">{t("tl.no_tasks_row")}</div>
+              <div className="tl-label tl-note">{allHidden ? t("tl.all_done_hidden", { count: tasks.length }) : t("tl.no_tasks_row")}</div>
               <div className="tl-track" />
             </div>
           )}

@@ -44,6 +44,7 @@ function receivePhoto(req, res, next) {
   });
 }
 
+//LIST OF THINGS TO CHANGE: 
 router.get("/today", requireRole("Site Manager"), async (req, res, next) => {
   try {
     res.json(await loadToday(req.user));

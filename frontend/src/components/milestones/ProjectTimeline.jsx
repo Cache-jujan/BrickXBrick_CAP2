@@ -11,6 +11,7 @@ import { buildSchedule, clamp, getMonthCells, getMonthRange, getRange, getWeekCe
 import "./ProjectTimeline.css";
 
 const VIEW_STORAGE_KEY = "brickxbrick.timeline-view.v1";
+const HIDE_COMPLETED_KEY = "brickxbrick.timeline-hide-completed.v1";
 const VIEWS = ["timeline", "board"];
 const ZOOMS = ["weeks", "months"];
 const HEADER_DATE_OPTIONS = { month: "short", day: "numeric" };
@@ -27,6 +28,14 @@ function readSavedView() {
     return VIEWS.includes(saved) ? saved : "timeline";
   } catch {
     return "timeline";
+  }
+}
+
+function readHideCompleted() {
+  try {
+    return window.localStorage.getItem(HIDE_COMPLETED_KEY) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -61,6 +70,7 @@ export const ProjectTimeline = memo(function ProjectTimeline({ project, canManag
   const milestones = useMemo(() => (Array.isArray(project?.milestones) ? project.milestones : []), [project]);
   const hasSiteManager = Boolean(project?.sitemanagerid);
   const [view, setView] = useState(readSavedView);
+  const [hideCompleted, setHideCompleted] = useState(readHideCompleted);
   const [zoom, setZoom] = useState("months");
   const [expanded, setExpanded] = useState(() => new Set());
   const [closedPhases, setClosedPhases] = useState(() => new Set());
@@ -156,6 +166,16 @@ export const ProjectTimeline = memo(function ProjectTimeline({ project, canManag
     }
   }
 
+  function toggleHideCompleted() {
+    const next = !hideCompleted;
+    setHideCompleted(next);
+    try {
+      window.localStorage.setItem(HIDE_COMPLETED_KEY, next ? "1" : "0");
+    } catch {
+      // The choice still applies for this visit if browser storage is blocked.
+    }
+  }
+
   const leaveBar = useCallback(() => {
     window.clearTimeout(leaveTimer.current);
     leaveTimer.current = window.setTimeout(() => setHovered(null), 160);
@@ -214,6 +234,11 @@ export const ProjectTimeline = memo(function ProjectTimeline({ project, canManag
               </button>
             ))}
           </div>
+          {view === "timeline" && (
+            <button type="button" className="project-timeline-add" aria-pressed={hideCompleted} onClick={toggleHideCompleted}>
+              {t(hideCompleted ? "tl.show_completed" : "tl.hide_completed")}
+            </button>
+          )}
           {canManage && onEditTimeline && milestones.length > 0 && (
             <button type="button" className="project-timeline-add" onClick={onEditTimeline}>{t("tl.edit_timeline")}</button>
           )}
@@ -313,6 +338,7 @@ export const ProjectTimeline = memo(function ProjectTimeline({ project, canManag
                                 onCompleteTask={onCompleteTask}
                                 onOpenDocuments={onOpenDocuments}
                                 onDropFiles={onDropFiles}
+                                hideCompleted={hideCompleted}
                               />
                             );
                           })}

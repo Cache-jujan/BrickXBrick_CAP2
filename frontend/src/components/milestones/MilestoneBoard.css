@@ -84,3 +84,12 @@
   .board-link, .board-action { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
   .board-task-actions { padding-top: 0; }
 }
+
+/* Completed / Archive folds: closed by default, finished tasks stay findable. */
+.board-open-tasks, .board-fold-tasks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.board-fold { display: grid; gap: 8px; }
+.board-fold-btn { display: flex; align-items: center; gap: 6px; padding: 6px 2px; background: none; border: 0; border-top: 1px solid #ece7dd; color: #5f5849; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.board-fold-btn:hover { color: var(--color-ink); }
+.board-fold-btn:focus-visible { outline: 2px solid var(--color-brick); outline-offset: 2px; border-radius: 3px; }
+.board-fold-btn svg { transition: transform 0.15s; }
+.board-fold-btn svg.is-open { transform: rotate(90deg); }
