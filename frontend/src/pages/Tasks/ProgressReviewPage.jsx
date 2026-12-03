@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { listProgressSubmissions, reviewProgressSubmission } from "../../api/taskProgressApi";
+import { bulkAcknowledgeSubmissions, listEscalatedReviews, listProgressSubmissions, reviewProgressSubmission } from "../../api/taskProgressApi";
 import { extractErrorMessage } from "../../api/client";
+import { useAuth } from "../../context/AuthContext";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
@@ -22,10 +23,33 @@ const FLAG_REASONS = [
   "review.reason_quality",
 ];
 const OTHER = "__other__";
+const MAX_BULK = 50; // keep in step with MAX_BULK in backend/src/lib/taskReview.js
+
+// The reasons the Project Manager gave on an escalated task's earlier flags (newest first).
+function FlagHistory({ reasons }) {
+  const { t } = useLocale();
+  const list = Array.isArray(reasons) ? reasons.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  return (
+    <div className="progress-review-note">
+      <strong>{t("review.earlier_flags")}</strong>
+      <ol className="progress-review-flag-list">
+        {list.map((reason, i) => <li key={i}>{reason}</li>)}
+      </ol>
+    </div>
+  );
+}
 
 export function ProgressReviewPage() {
   const { t, formatDate } = useLocale();
   const toast = useToast();
+  const { user } = useAuth();
+  // The General Manager sees only tasks escalated after 3 flags; the PM sees the whole queue.
+  const isGM = user?.role === "General Manager";
+  // PM bulk acknowledge: the selected log ids, and the submissions the last bulk run skipped.
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkSkipped, setBulkSkipped] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -47,7 +71,8 @@ export function ProgressReviewPage() {
     setLoading(true);
     setError("");
     try {
-      setSubmissions(await listProgressSubmissions());
+      setSubmissions(await (isGM ? listEscalatedReviews() : listProgressSubmissions()));
+      setSelected(new Set());
     } catch (err) {
       setError(extractErrorMessage(err, t("errors.load_review_queue")));
     } finally {
@@ -90,6 +115,11 @@ export function ProgressReviewPage() {
     try {
       await reviewProgressSubmission(submission.logid, decision, reason);
       setSubmissions((current) => current.filter((item) => item.logid !== submission.logid));
+      setSelected((current) => {
+        const next = new Set(current);
+        next.delete(submission.logid);
+        return next;
+      });
       toast.success(
         decision === "Flag"
           ? t("review.toast_flagged", { name: submission.taskname })
@@ -102,12 +132,46 @@ export function ProgressReviewPage() {
     }
   }
 
+  // Submissions the PM can accept in bulk: every card on the PM's queue.
+  const selectable = isGM ? [] : submissions.map((s) => s.logid);
+  const allSelected = selectable.length > 0 && selectable.slice(0, MAX_BULK).every((id) => selected.has(id));
+
+  function toggleSelected(logId) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(logId)) next.delete(logId);
+      else if (next.size < MAX_BULK) next.add(logId);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(selectable.slice(0, MAX_BULK)));
+  }
+
+  async function handleBulkAcknowledge() {
+    if (selected.size === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setBulkSkipped([]);
+    try {
+      const { acknowledged, skipped } = await bulkAcknowledgeSubmissions([...selected]);
+      const nameOf = (id) => submissions.find((s) => s.logid === id)?.taskname || id;
+      setBulkSkipped(skipped.map((item) => ({ ...item, name: nameOf(item.id) })));
+      if (acknowledged.length > 0) toast.success(t("review.bulk_done", { count: acknowledged.length }));
+      await loadQueue();
+    } catch (err) {
+      setError(extractErrorMessage(err, t("errors.review_failed")));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="progress-review">
       <div className="progress-review-header">
         <div>
-          <h1>{t("review.title")}</h1>
-          <p className="progress-review-subtitle">{t("review.subtitle")}</p>
+          <h1>{isGM ? t("review.escalated_title") : t("review.title")}</h1>
+          <p className="progress-review-subtitle">{isGM ? t("review.escalated_subtitle") : t("review.subtitle")}</p>
         </div>
         <Button variant="secondary" type="button" onClick={loadQueue} disabled={loading}>
           {t("review.refresh")}
@@ -115,17 +179,52 @@ export function ProgressReviewPage() {
       </div>
 
       {error && <Banner tone="error" title={error} />}
+      {bulkSkipped.length > 0 && (
+        <Banner
+          tone="warning"
+          title={t("review.bulk_skipped", { count: bulkSkipped.length })}
+        >
+          <ul className="progress-review-skipped">
+            {bulkSkipped.map((item) => <li key={item.id}>{item.name}: {item.reason}</li>)}
+          </ul>
+        </Banner>
+      )}
       {loading && <p className="progress-review-loading">{t("review.loading")}</p>}
       {!loading && submissions.length === 0 && (
         <Card className="progress-review-empty">
-          <h2>{t("review.clear_title")}</h2>
-          <p>{t("review.clear_body")}</p>
+          <h2>{isGM ? t("review.escalated_clear_title") : t("review.clear_title")}</h2>
+          <p>{isGM ? t("review.escalated_clear_body") : t("review.clear_body")}</p>
         </Card>
+      )}
+
+      {!loading && !isGM && submissions.length > 0 && (
+        <div className="progress-review-bulk">
+          <label className="progress-review-select-all">
+            <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={bulkBusy} />
+            {t("review.select_all")}
+          </label>
+          <Button type="button" variant="secondary" onClick={handleBulkAcknowledge} disabled={selected.size === 0 || bulkBusy}>
+            {bulkBusy ? t("common.saving") : t("review.acknowledge_selected", { count: selected.size })}
+          </Button>
+          <span className="progress-review-bulk-note">{t("review.bulk_note", { max: MAX_BULK })}</span>
+        </div>
       )}
 
       {!loading && submissions.length > 0 && (
         <div className="progress-review-list">
           {submissions.map((submission) => {
+            // GM view: a task can be escalated with nothing pending (the Site Manager hasn't resubmitted).
+            if (isGM && !submission.logid) {
+              return (
+                <Card key={submission.taskid} className="progress-review-card">
+                  <h2>{submission.taskname}</h2>
+                  <p className="progress-review-context">{submission.projectname} &middot; {submission.milestonename}</p>
+                  <FlagHistory reasons={submission.flagreasons} />
+                  <p className="progress-review-no-photo">{t("review.waiting_resubmit")}</p>
+                </Card>
+              );
+            }
+            const escalated = Boolean(submission.reviewescalatedat);
             const isSubmitting = submittingId === submission.logid;
             const picked = reasonById[submission.logid] || {};
             const setPicked = (patch) => {
@@ -140,6 +239,16 @@ export function ProgressReviewPage() {
                 className={"progress-review-card" + (String(submission.logid) === String(highlightId) ? " progress-review-card-focus" : "")}
               >
                 <div className="progress-review-card-top">
+                  {!isGM && (
+                    <input
+                      type="checkbox"
+                      className="progress-review-check"
+                      aria-label={t("review.select_one", { name: submission.taskname })}
+                      checked={selected.has(submission.logid)}
+                      onChange={() => toggleSelected(submission.logid)}
+                      disabled={bulkBusy || (!selected.has(submission.logid) && selected.size >= MAX_BULK)}
+                    />
+                  )}
                   <div>
                     <div className="progress-review-meta">
                       <Badge status={submission.reviewstatus} />
@@ -151,6 +260,8 @@ export function ProgressReviewPage() {
                     </p>
                   </div>
                 </div>
+
+                {isGM && <FlagHistory reasons={submission.flagreasons} />}
 
                 {submission.photoevidenceurl ? (
                   <a href={submission.photoevidenceurl} target="_blank" rel="noreferrer" className="progress-review-photo-link">
@@ -175,6 +286,9 @@ export function ProgressReviewPage() {
                   <Button type="button" variant="secondary" onClick={() => handleReview(submission, "Acknowledge")} disabled={isSubmitting}>
                     {isSubmitting ? t("common.saving") : t("review.acknowledge")}
                   </Button>
+                  {!isGM && escalated ? (
+                    <p className="progress-review-escalated">{t("review.escalated_to_gm")}</p>
+                  ) : (
                   <div className="progress-review-flag">
                     <select
                       aria-label={t("review.flag_aria")}
@@ -205,6 +319,7 @@ export function ProgressReviewPage() {
                       {t("review.flag")}
                     </Button>
                   </div>
+                  )}
                 </div>
               </Card>
             );

@@ -114,7 +114,7 @@ export default function App() {
             <Route
               path="/tasks/progress-review"
               element={
-                <RoleRoute allow={["Project Manager"]}>
+                <RoleRoute allow={["Project Manager", "General Manager"]}>
                   <ProgressReviewPage />
                 </RoleRoute>
               }

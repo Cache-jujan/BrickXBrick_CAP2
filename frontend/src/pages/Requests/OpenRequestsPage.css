@@ -228,13 +228,14 @@
   padding: var(--space-3) var(--space-3);
   border-radius: 10px;
   border: 0;
-  background: transparent;
+  /* [CHANGE #2] rows were transparent (white card showed through); now light gray, hover a step darker */
+  background: #d4d4c699;
   font: inherit;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
-.open-requests-item > .open-requests-row:hover { background: var(--color-surface-muted); }
+.open-requests-item > .open-requests-row:hover { background: #e4e3e0; /* [CHANGE #2] */ }
 .open-requests-item > .open-requests-row:focus-visible {
   outline: 2px solid var(--color-brick);
   outline-offset: -2px;
@@ -274,3 +275,5 @@
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
 }
+
+

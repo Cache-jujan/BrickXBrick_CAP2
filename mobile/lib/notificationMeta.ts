@@ -46,6 +46,7 @@ const META: Record<string, Meta> = {
   ProjectTerminated:     { icon: "xmark.circle.fill", bg: "#FFF5F3", fg: "#B42318", fallbackKey: "notif.fallback.default" },
   ProjectCompleted:      { icon: "checkmark.circle.fill", bg: "#DCFCE7", fg: "#16A34A", fallbackKey: "notif.fallback.default" },
   ProjectUnassigned:     { icon: "folder.fill",      bg: "#F1E9DD", fg: "#8A7F6E", fallbackKey: "notif.fallback.default" },
+  TaskReviewEscalated:   { icon: "xmark.circle.fill", bg: "#FFF5F3", fg: "#B42318", fallbackKey: "notif.fallback.default" },
 };
 
 const DEFAULT_META: Meta = { icon: "list.clipboard.fill", bg: "#F1E9DD", fg: "#8A7F6E", fallbackKey: "notif.fallback.default" };

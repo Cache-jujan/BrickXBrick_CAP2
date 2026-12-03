@@ -5,7 +5,7 @@ import { listProjects } from "../../api/projectsApi";
 import { listExpenses } from "../../api/expensesApi";
 import { listTamperAlerts, getBlockchainSummary } from "../../api/blockchainApi";
 import { listPendingTickets } from "../../api/ticketsApi";
-import { listProgressSubmissions } from "../../api/taskProgressApi";
+import { listEscalatedReviews, listProgressSubmissions } from "../../api/taskProgressApi";
 import { getAttentionMilestones } from "../../api/milestonesApi";
 import { extractErrorMessage } from "../../api/client";
 import { AdminDashboardPage } from "./AdminDashboardPage";
@@ -110,6 +110,7 @@ function ProjectsOverview({ role, name, userId }) {
   const [expensesError, setExpensesError] = useState("");
 
   const [alertCount, setAlertCount] = useState(null);
+  const [escalatedCount, setEscalatedCount] = useState(0);
   const [confirmedCount, setConfirmedCount] = useState(null);
   const [pendingChainCount, setPendingChainCount] = useState(null);
   const [tamperedCount, setTamperedCount] = useState(null);
@@ -155,6 +156,16 @@ function ProjectsOverview({ role, name, userId }) {
     listTamperAlerts()
       .then((data) => { if (!cancelled) setAlertCount(data.length); })
       .catch(() => { if (!cancelled) setAlertCount(null); });
+    return () => { cancelled = true; };
+  }, [canSeeAlerts]);
+
+  // General Manager: tasks the PM flagged 3 times, waiting for a second reviewer.
+  useEffect(() => {
+    if (!canSeeAlerts) return undefined;
+    let cancelled = false;
+    listEscalatedReviews()
+      .then((rows) => { if (!cancelled) setEscalatedCount(rows.length); })
+      .catch(() => { if (!cancelled) setEscalatedCount(0); });
     return () => { cancelled = true; };
   }, [canSeeAlerts]);
 
@@ -435,6 +446,17 @@ function ProjectsOverview({ role, name, userId }) {
               tickets={attnTickets}
               reviews={attnReviews}
               milestones={attnMilestones}
+            />
+          )}
+
+          {canSeeAlerts && escalatedCount > 0 && (
+            <Kpi
+              icon={<LayersIcon />}
+              label={t("review.escalated_kpi")}
+              value={escalatedCount}
+              hint={t("review.escalated_kpi_hint")}
+              to="/tasks/progress-review"
+              emphasis
             />
           )}
 

@@ -9,12 +9,9 @@
 //
 // Pure functions (no database, no network) so they can be unit tested.
 
-const zlib = require("zlib");
 const { round2 } = require("./bomRules");
 const { peso } = require("./contractRules");
-const { assertZipIsReasonable } = require("./zipGuard");
-
-const MAX_DOCUMENT_XML_BYTES = 20 * 1024 * 1024;
+const { assertZipIsReasonable, assertNoActiveContent, readZipEntry } = require("./zipGuard");
 
 function unreadable(message) {
   const error = new Error(message);
@@ -22,63 +19,12 @@ function unreadable(message) {
   return error;
 }
 
-// ---- zip reading ---------------------------------------------------------
-
-/** The bytes of one file inside a zip, or null when it isn't there. */
-function readZipEntry(buf, wantedName) {
-  const EOCD = 0x06054b50;
-  const CENTRAL = 0x02014b50;
-  const LOCAL = 0x04034b50;
-  if (!Buffer.isBuffer(buf) || buf.length < 22) throw unreadable("The file is not a valid .docx document.");
-
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i -= 1) {
-    if (buf.readUInt32LE(i) === EOCD) {
-      eocd = i;
-      break;
-    }
-  }
-  if (eocd < 0) throw unreadable("The file is not a valid .docx document.");
-
-  const entries = buf.readUInt16LE(eocd + 10);
-  let pos = buf.readUInt32LE(eocd + 16);
-  for (let n = 0; n < entries; n += 1) {
-    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== CENTRAL) break;
-    const method = buf.readUInt16LE(pos + 10);
-    const compressedSize = buf.readUInt32LE(pos + 20);
-    const size = buf.readUInt32LE(pos + 24);
-    const nameLength = buf.readUInt16LE(pos + 28);
-    const extraLength = buf.readUInt16LE(pos + 30);
-    const commentLength = buf.readUInt16LE(pos + 32);
-    const localOffset = buf.readUInt32LE(pos + 42);
-    const name = buf.toString("utf8", pos + 46, pos + 46 + nameLength);
-    pos += 46 + nameLength + extraLength + commentLength;
-    if (name !== wantedName) continue;
-
-    if (size > MAX_DOCUMENT_XML_BYTES) throw unreadable("The document is too large to read.");
-    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== LOCAL) {
-      throw unreadable("The file is not a valid .docx document.");
-    }
-    const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
-    const raw = buf.subarray(start, start + compressedSize);
-    if (method === 0) return Buffer.from(raw);
-    if (method === 8) {
-      try {
-        return zlib.inflateRawSync(raw, { maxOutputLength: MAX_DOCUMENT_XML_BYTES });
-      } catch {
-        throw unreadable("The document could not be read. Save it again as .docx and retry.");
-      }
-    }
-    throw unreadable("The document uses a compression this reader doesn't support.");
-  }
-  return null;
-}
-
 const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 /** The plain text of a .docx, one line per paragraph. */
 function docxToText(buf) {
   assertZipIsReasonable(buf);
+  assertNoActiveContent(buf); // macros, ActiveX, embedded objects, remote templates: refused, never read
   const xml = readZipEntry(buf, "word/document.xml");
   if (!xml) throw unreadable("This doesn't look like a Word document (.docx).");
   return xml
