@@ -43,7 +43,8 @@ const { notifyRemovedManager } = require("../lib/managerChangeNotice");
 const { closeOpenTicketsForProject } = require("../lib/projectClosure");
 const { LIMITS, InputError, text, amount } = require("../lib/inputRules");
 const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
-const { recordAudit } = require("../lib/audit");
+const { recordAudit, recordAudits } = require("../lib/audit");
+const { projectChangeEvents, statusChangeEvent, managerChangeEvent } = require("../lib/projectAudit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -504,14 +505,22 @@ router.patch("/:id", requireRole("General Manager"), async (req, res) => {
       );
       const row = result.rows[0];
 
-      // Audit trail: a changed budget keeps the value before and who changed it.
-      if (Math.abs(Number(fields.budget) - Number(existing.budget)) > 0.005) {
-        await recordAudit(client, {
-          actor: req.user, projectId: existing.projectid, action: "project_budget_changed", entityType: "Project",
-          entityId: existing.projectid, field: "budget", oldValue: Number(existing.budget), newValue: Number(fields.budget),
-          details: { source: "Project details", project: existing.name },
-        });
+      // Audit trail: every detail that changed keeps the value before, the value after and who changed it.
+      const names = {};
+      const involved = [existing.projectmanagerid, pmChanged ? projectManagerId : null].filter(Boolean);
+      if (involved.length) {
+        const found = await client.query("SELECT userid, name FROM users WHERE userid = ANY($1::uuid[])", [involved]);
+        for (const u of found.rows) names[u.userid] = u.name;
       }
+      await recordAudits(
+        client,
+        projectChangeEvents({
+          existing,
+          next: { ...fields, description, province, siteAddress, projectManagerId },
+          actor: req.user,
+          names,
+        })
+      );
 
       if (pmChanged) {
         await notifyProject(client, {
@@ -585,6 +594,7 @@ router.patch("/:id/activate", requireRole("General Manager"), async (req, res) =
         [existing.projectid]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({ existing, to: "Active", actor: req.user }));
 
       const recipients = new Set([row.projectmanagerid, row.sitemanagerid]);
       const purchasers = await client.query(
@@ -637,6 +647,10 @@ router.patch("/:id/cancel", requireRole("General Manager"), async (req, res) => 
           [existing.projectid, reason, req.user.id]
         );
       }
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Cancelled", actor: req.user, reason,
+        details: { terminated: Boolean(existing.activatedat) },
+      }));
       // Open requests nobody bought anything for are closed with the project.
       await closeOpenTicketsForProject(client, existing.projectid, req.user.id);
       // Tell the people on the project. "Terminated" once it had been activated,
@@ -699,6 +713,9 @@ router.patch("/:id/suspend", requireRole("General Manager"), async (req, res) =>
         [existing.projectid, reason, expected]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Suspended", actor: req.user, reason, details: { expectedResumeDate: expected || null },
+      }));
       await client.query(
         `INSERT INTO project_status_log (projectId, fromStatus, toStatus, reason, expectedResumeDate, changedBy)
          VALUES ($1, 'Active', 'Suspended', $2, $3, $4)`,
@@ -738,6 +755,7 @@ router.patch("/:id/resume", requireRole("General Manager"), async (req, res) => 
         [existing.projectid]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({ existing, to: "Active", actor: req.user }));
       await client.query(
         `INSERT INTO project_status_log (projectId, fromStatus, toStatus, changedBy)
          VALUES ($1, 'Suspended', 'Active', $2)`,
@@ -812,6 +830,9 @@ router.patch("/:id/complete", requireRole("General Manager"), async (req, res) =
           WHERE projectid = $1 RETURNING ${PROJECT_COLUMNS}`,
         [existing.projectid, completionDate]
       );
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Completed", actor: req.user, details: { completionDate: String(completionDate) },
+      }));
       return result.rows[0];
     });
     await notifyProjectCompleted(query, project, completionDate);
@@ -876,6 +897,15 @@ router.patch("/:id/site-manager", requireRole("General Manager", "Project Manage
         [siteManagerId, req.params.id]
       );
       const row = updateResult.rows[0];
+      if ((row.sitemanagerid || null) !== (project.sitemanagerid || null)) {
+        const ids = [project.sitemanagerid, row.sitemanagerid].filter(Boolean);
+        const names = {};
+        const found = await client.query("SELECT userid, name FROM users WHERE userid = ANY($1::uuid[])", [ids]);
+        for (const u of found.rows) names[u.userid] = u.name;
+        await recordAudit(client, managerChangeEvent({
+          project, role: "Site Manager", oldId: project.sitemanagerid, newId: row.sitemanagerid, actor: req.user, names,
+        }));
+      }
 
       if (changed) {
         await notifyProject(client, {
