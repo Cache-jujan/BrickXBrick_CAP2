@@ -38,6 +38,7 @@ const notificationRoutes = require("./routes/notifications");
 const allocationRoutes = require("./routes/allocations");
 const purchaseOrderRoutes = require("./routes/purchaseOrders");
 const budgetAdjustmentRoutes = require("./routes/budgetAdjustments");
+const { GENERIC_ERROR_MESSAGE } = require("./lib/errorMessages");
 
 const app = express();
 // Security headers (nosniff, frame denial, HSTS, no X-Powered-By, ...). The CSP
@@ -134,12 +135,12 @@ app.use((err, req, res, next) => {
     // Any other raw Postgres error reaching here is a bug, not a bad
     // request: don't leak schema/column details in the response body.
     console.error("Unhandled DB error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
   if (!err.status) {
     // An error with no status is a bug on our side: log it, don't echo it.
     console.error("Unhandled error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
   res.status(err.status).json({ error: err.message, details: err.details });
 });

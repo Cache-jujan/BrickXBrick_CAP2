@@ -1,5 +1,6 @@
 const { createRemoteJWKSet, jwtVerify } = require("jose");
 const { query } = require("../lib/db");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 if (!process.env.SUPABASE_JWKS_URL) {
   // Fail loudly at boot rather than crashing cryptically on the first request.
@@ -54,7 +55,7 @@ async function requireAuth(req, res, next) {
     dbUser = result.rows[0];
   } catch (err) {
     console.error("DB error in requireAuth:", err.message);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 
   if (dbUser.status !== "Active") {

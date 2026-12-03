@@ -180,6 +180,23 @@ export function isNetworkError(error) {
   return NETWORK_ERROR.test(message);
 }
 
+// A failure on the server's side (a bug, a database that is down) must never reach the person as
+// "Failed to load projects (500)" or "Internal server error". The phone's own "Failed to ... (5xx)"
+// wording (api.ts, used when a server error carries no message) and the server's generic wording
+// both become one plain sentence.
+const SERVER_FAULT = /\(5\d\d\)\s*$|^internal server error$|^something went wrong\. please try again\.$|^something went wrong on our side\./i;
+
+export function isServerFault(error) {
+  const message = (typeof error === "string" ? error : error?.message ?? "").trim();
+  return SERVER_FAULT.test(message);
+}
+
+function serverFaultText(t) {
+  return t
+    ? t("errors.server_generic")
+    : "Something went wrong on our side. Please try again. If it keeps happening, tell your System Administrator.";
+}
+
 /**
  * What a screen should show when loading from the server failed.
  * - Offline: nothing. The red banner already says so, and the screen keeps
@@ -191,6 +208,7 @@ export function isNetworkError(error) {
 export function describeLoadError(error, isOnline, t) {
   if (!error || !isOnline) return null;
   if (isNetworkError(error)) return t ? t("errors.net_load") : "Can't reach the server right now. Pull down to try again.";
+  if (isServerFault(error)) return serverFaultText(t);
   return typeof error === "string" ? error : error.message || (t ? t("errors.something") : "Something went wrong.");
 }
 
@@ -201,6 +219,7 @@ export function describeLoadError(error, isOnline, t) {
  */
 export function plainError(error, fallback, t) {
   if (isNetworkError(error)) return t ? t("errors.net_action") : "Can't reach the server. Check your connection and try again.";
+  if (isServerFault(error)) return serverFaultText(t);
   if (error instanceof Error && error.message) return error.message;
   return typeof error === "string" && error ? error : fallback;
 }

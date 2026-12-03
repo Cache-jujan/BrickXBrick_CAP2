@@ -7,6 +7,7 @@ const { termsFields } = require("./legal");
 const router = express.Router();
 
 const { LOCKOUT_MINUTES, recordFailedAttempt } = require("../lib/loginLockout");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 
 // Tentative need adjustment if na implement na ang frontend
@@ -109,7 +110,7 @@ router.post("/login", async (req, res) => {
     });
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -162,7 +163,7 @@ router.post("/refresh", async (req, res) => {
     });
   } catch (err) {
     console.error("DB error in token refresh:", err.message);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 

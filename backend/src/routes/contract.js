@@ -37,6 +37,7 @@ const {
   ledgerSummary,
   peso,
 } = require("../lib/contractRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 const router = express.Router({ mergeParams: true });
 router.use(requireAuth);
@@ -76,7 +77,7 @@ function sendError(res, err) {
     return res.status(409).json({ error: "That payment is already recorded. Refresh the page." });
   }
   if (!err.status) console.error("Contract route error:", err);
-  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error", ...(err.details || {}) });
+  res.status(err.status || 500).json({ error: err.status ? err.message : GENERIC_ERROR_MESSAGE, ...(err.details || {}) });
 }
 
 const runnerOf = (target) => (typeof target === "function" ? target : (t, p) => target.query(t, p));

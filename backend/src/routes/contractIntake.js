@@ -17,6 +17,7 @@ const { requireRole } = require("../middleware/requireRole");
 const { httpError, loadProjectSettings } = require("../lib/projectRules");
 const { extractContract } = require("../lib/contractExtract");
 const { proposeProjectFromContract } = require("../lib/contractIntake");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -32,7 +33,7 @@ function sendError(res, err) {
     return res.status(400).json({ error: message });
   }
   if (!err.status) console.error("Contract intake error:", err);
-  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error", ...(err.details || {}) });
+  res.status(err.status || 500).json({ error: err.status ? err.message : GENERIC_ERROR_MESSAGE, ...(err.details || {}) });
 }
 
 router.post("/read", requireRole("General Manager"), (req, res, next) => {

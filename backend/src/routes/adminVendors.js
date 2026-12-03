@@ -6,6 +6,7 @@ const { query } = require("../lib/db");
 const { requireAuth } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
 const { LIMITS, InputError, text, uuid } = require("../lib/inputRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 const router = express.Router();
 router.use(requireAuth, requireRole("System Administrator"));
@@ -53,7 +54,7 @@ function sendInputError(res, err) {
 
 const serverError = (res, err) => {
   console.error("Vendor request failed:", err);
-  res.status(500).json({ error: "Something went wrong. Please try again." });
+  res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
 };
 
 // LIST

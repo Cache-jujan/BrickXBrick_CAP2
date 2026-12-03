@@ -20,6 +20,7 @@ const {
   categoryOf,
   round2,
 } = require("../lib/bomRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 const router = express.Router({ mergeParams: true });
 router.use(requireAuth);
@@ -56,7 +57,7 @@ function sendError(res, err) {
     });
   }
   if (!err.status) console.error("BOM route error:", err);
-  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error", ...(err.details || {}) });
+  res.status(err.status || 500).json({ error: err.status ? err.message : GENERIC_ERROR_MESSAGE, ...(err.details || {}) });
 }
 
 // DATE columns come back as JS Dates at local midnight; send plain YYYY-MM-DD.

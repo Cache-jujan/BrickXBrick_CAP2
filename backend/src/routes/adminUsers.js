@@ -13,6 +13,7 @@ const { LIMITS, InputError, text } = require("../lib/inputRules");
 const {
   loadRoleUsage, validateRoleLimits, saveRoleLimits, roleFull, lockRole, LimitInputError,
 } = require("../lib/roleLimits");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 // Only Gmail addresses are accepted here: 6 to 30 letters, digits or dots before @gmail.com.
 const GMAIL_RE = /^[a-z0-9.]{6,30}@gmail\.com$/;
 const EMAIL_TAKEN_MESSAGE = "An account with this email already exists.";
@@ -113,7 +114,7 @@ router.post("/", async (req, res) => {
       return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE, field: "email" });
     }
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -217,7 +218,7 @@ router.patch("/:id", async (req, res) => {
   } catch (err) {
     if (err.roleFull) return res.status(409).json(err.roleFull);
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -241,7 +242,7 @@ router.post("/:id/deactivate", async (req, res) => {
     res.json(result.rows[0]);
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -304,7 +305,7 @@ router.post("/:id/send-password-email", async (req, res) => {
     res.json({ userID: user.userid, status: "password_email_sent", channel });
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 

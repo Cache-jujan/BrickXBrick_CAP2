@@ -41,6 +41,7 @@ const { notifyGeneralManagers } = require("../lib/notify");
 const { findOpenItems, notifyProjectCompleted } = require("../lib/projectCompletion");        
 const { notifyRemovedManager } = require("../lib/managerChangeNotice");      
 const { LIMITS, InputError, text, amount } = require("../lib/inputRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -67,7 +68,7 @@ function sendError(res, err) {
   if (!err.status) {
     if (PG_INPUT_ERROR_CODES.has(err.code)) return res.status(400).json({ error: "Invalid input value" });
     console.error("Unhandled projects error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
   res.status(err.status).json({ error: err.message, ...(err.details || {}) });
 }
