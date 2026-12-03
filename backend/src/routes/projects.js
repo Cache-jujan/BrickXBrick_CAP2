@@ -83,6 +83,16 @@ function trimOrNull(value) {
   return s.length ? s : null;
 }
 
+// Description, province and site address go through the shared input rules: text only, control
+// characters removed, and the same lengths as the database columns (a clear 400 naming the field).
+function cleanProjectText(body) {
+  return {
+    description: text(body.description, { field: "description", label: "Description", max: LIMITS.description, multiline: true }),
+    province: text(body.province, { field: "province", label: "Province", max: LIMITS.province }),
+    siteAddress: text(body.siteAddress, { field: "siteAddress", label: "Site address", max: LIMITS.siteAddress }),
+  };
+}
+
 // Two people saving the same name at the same moment would both pass the check below.
 // Inside a transaction, this takes a lock keyed on the name (released at commit), so the
 // second one waits, then sees the first one's project and is refused.
@@ -199,9 +209,7 @@ async function getProjectRow(target, projectId, { lock = false } = {}) {
 router.post("/", requireRole("General Manager"), async (req, res) => {
   try {
     const fields = validateProjectBody(req.body);
-    const description = trimOrNull(req.body.description);
-    const province = trimOrNull(req.body.province);
-    const siteAddress = trimOrNull(req.body.siteAddress);
+    const { description, province, siteAddress } = cleanProjectText(req.body);
     const { projectManagerId } = req.body;
     const siteManagerId = req.body.siteManagerId || null;
 
@@ -448,11 +456,10 @@ router.patch("/:id", requireRole("General Manager"), async (req, res) => {
         await assertUniqueName(client, fields.name, existing.projectid);
       }
 
-      const description =
-        req.body.description !== undefined ? trimOrNull(req.body.description) : existing.description;
-      const province = req.body.province !== undefined ? trimOrNull(req.body.province) : existing.province;
-      const siteAddress =
-        req.body.siteAddress !== undefined ? trimOrNull(req.body.siteAddress) : existing.siteaddress;
+      const typed = cleanProjectText(req.body);
+      const description = req.body.description !== undefined ? typed.description : existing.description;
+      const province = req.body.province !== undefined ? typed.province : existing.province;
+      const siteAddress = req.body.siteAddress !== undefined ? typed.siteAddress : existing.siteaddress;
 
       let projectManagerId = existing.projectmanagerid;
       const pmChanged =
@@ -656,11 +663,10 @@ const SUSPENSION_REASON_MAX = 500;
 // budget stay as they are, so resuming picks up where work stopped.
 router.patch("/:id/suspend", requireRole("General Manager"), async (req, res) => {
   try {
-    const reason = trimOrNull(typeof req.body?.reason === "string" ? req.body.reason : null);
+    const reason = text(req.body?.reason, {
+      field: "reason", label: "The reason", max: SUSPENSION_REASON_MAX, multiline: true,
+    });
     if (!reason) throw httpError(400, "A reason is required to suspend a project");
-    if (reason.length > SUSPENSION_REASON_MAX) {
-      throw httpError(400, `The reason must be ${SUSPENSION_REASON_MAX} characters or fewer`);
-    }
     const expected = req.body?.expectedResumeDate || null;
     if (expected !== null) {
       if (!isIsoDate(expected)) throw httpError(400, "expectedResumeDate must be a valid date (YYYY-MM-DD)");

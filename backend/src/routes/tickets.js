@@ -1075,7 +1075,7 @@ router.patch("/:id/reject", requireRole("Project Manager", "Purchaser", "Site Ma
         refuseBudgetAdjustment(ticket);
         await assertProjectNotTerminated(query, { projectId: ticket.projectid });
 
-        const reasonText = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+        const reasonText = text(req.body.reason, { field: "reason", label: "The reason", max: LIMITS.reason, multiline: true }) || "";
 
         if (req.user.role === "Project Manager") {
             if (ticket.projectmanagerid !== req.user.id) {

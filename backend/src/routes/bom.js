@@ -6,6 +6,7 @@ const { requireRole } = require("../middleware/requireRole");
 const { httpError, notifyProject } = require("../lib/projectRules");
 const { parseBomWorkbook } = require("../lib/bomImport");
 const { bomContractWarning } = require("../lib/contractRules");
+const { text } = require("../lib/inputRules");
 const {
   laborModeOf,
   sectionTotals,
@@ -530,9 +531,8 @@ router.patch("/approve", requireRole(GM), async (req, res) => {
 // PATCH /reopen: body { reason }. Approved -> Draft so the GM can correct it.
 router.patch("/reopen", requireRole(GM), async (req, res) => {
   try {
-    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    const reason = text(req.body?.reason, { field: "reason", label: "The reason", max: 1000, multiline: true });
     if (!reason) throw httpError(400, "A reason is required to reopen the BOM");
-    if (reason.length > 1000) throw httpError(400, "The reason is too long (1000 characters max)");
 
     const result = await withTransaction(async (client) => {
       const project = await loadProject(client, req.params.projectId, { lock: true });

@@ -1,4 +1,5 @@
 const { query: defaultQuery } = require("./db");
+const { text } = require("./inputRules");
 
 const PESO = new Intl.NumberFormat("en-PH", {
     style: "currency",
@@ -94,7 +95,7 @@ function httpError(status, message) {
  */
 async function resolveTamperAlert({ alertId, user, note }, deps = {}) {
     const runQuery = deps.query || defaultQuery;
-    const reason = typeof note === "string" ? note.trim() : "";
+    const reason = (typeof note === "string" ? text(note, { field: "note", label: "The explanation", multiline: true }) : null) || "";
     if (reason.length < 10) throw httpError(400, "Explain what you found (at least 10 characters)");
     if (reason.length > 1000) throw httpError(400, "The explanation is too long (1000 characters max)");
 

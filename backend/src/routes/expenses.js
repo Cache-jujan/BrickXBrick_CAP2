@@ -14,6 +14,14 @@ const { receiptImageExists } = require("../lib/receiptStorage");
 const { EXPENSE_COLUMNS, classifyBir, normalizeBirFields, normalizeLineItems, computeQuantityFromLineItems } = require("../lib/receiptFields");
 const { assertProjectActive } = require("../lib/projectRules");
 const { checkBudget, loadRemainingBudgetCents, SUBMIT_NOTE_MAX } = require("../lib/ticketBudget");
+
+// The Purchaser's note to the PM: text only, control characters removed. Over-long text is cut to
+// the limit, as before (the field is optional, so it never blocks a submission).
+function cleanSubmitNote(value) {
+  if (typeof value !== "string") return "";
+  const cleaned = text(value, { field: "submitNote", label: "Note", multiline: true }) || "";
+  return Array.from(cleaned).slice(0, SUBMIT_NOTE_MAX).join("");
+}
 const { assertProjectNotTerminated } = require("../lib/projectHold");
 const { screenOrFlag } = require("../lib/screenExpense");
 const { canonicalizeExpenseV2, submitHashWithTimeout } = require("../lib/blockchainService");
@@ -201,7 +209,7 @@ router.post("/", requireRole("Purchaser", "Site Manager", "General Manager", "Pr
         }
 
         // The Purchaser's reason for finishing under budget (shown to the PM).
-        const submitNote = typeof req.body.submitNote === "string" ? req.body.submitNote.trim().slice(0, SUBMIT_NOTE_MAX) : "";
+        const submitNote = cleanSubmitNote(req.body.submitNote);
 
         // Strict budget: checked and saved in one transaction, with the request row locked, so
         // two submissions cannot both slip under the cap.
@@ -652,7 +660,7 @@ router.patch("/:id/resubmit", requireRole("Purchaser"), async (req, res, next) =
         }
         // The receipt total; replaced inside the transaction by the request's own lines once its ticket is read.
         let quantity = computeQuantityFromLineItems(storedLineItems);
-        const resubmitNote = typeof req.body?.submitNote === "string" ? req.body.submitNote.trim().slice(0, SUBMIT_NOTE_MAX) : "";
+        const resubmitNote = cleanSubmitNote(req.body?.submitNote);
 
         // Normalize BIR fields so Layer 1's exact match can't be dodged.
         const bir = normalizeBirFields({ tin, birPermitNumber, birNumber });

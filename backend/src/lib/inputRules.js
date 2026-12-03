@@ -71,7 +71,9 @@ function text(value, { field, label, max, min = 0, required = false, multiline =
   if (typeof value !== "string") throw new InputError(`${name} must be text`, field);
 
   let s = value.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "");
-  if (!multiline) s = s.replace(LINE_BREAKS, " ");
+  // One-line fields: line breaks become spaces and runs of spaces collapse to one
+  // ("Juan          Cruz" is stored as "Juan Cruz").
+  if (!multiline) s = s.replace(LINE_BREAKS, " ").replace(/\s{2,}/g, " ");
   s = s.trim();
 
   if (!s) {

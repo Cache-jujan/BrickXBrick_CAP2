@@ -7,6 +7,7 @@
 // so we never add or compare floats.
 
 const { asUUIDOrNull } = require("./uuid");
+const { text: cleanText } = require("./inputRules");
 const VALID_CATEGORIES = ["Materials", "Equipment", "Other"];
 // Strict UUID check: the version digit must be 1-8 and the variant digit 8, 9, a or b.
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -64,7 +65,7 @@ function isCalendarDate(value) {
 }
 
 function optionalText(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+  return typeof value === "string" ? cleanText(value, { field: "reason", label: "The reason", multiline: true }) : null;
 }
 
 // "That's all I could buy": the Purchaser closes a part-bought request and says why.

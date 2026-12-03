@@ -5,6 +5,7 @@
 // English, because the Project Manager reads them. A note is optional, except for "Other".
 
 const { parseMoneyCents, formatMoney } = require("./allocationValidation");
+const { text: cleanText } = require("./inputRules");
 
 const NOTE_MAX = 300;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -59,10 +60,10 @@ function describeAdjustment({ materialType, projectName, requestedCents, current
 
 /** A rejection needs a reason the Purchaser can read. */
 function validateRejectionReason(reason) {
-  const text = typeof reason === "string" ? reason.trim() : "";
-  if (text.length === 0) throw httpError(400, "Give a reason for rejecting");
-  if (text.length > NOTE_MAX) throw httpError(400, `The reason must be ${NOTE_MAX} characters or fewer`);
-  return text;
+  const cleaned = (typeof reason === "string" ? cleanText(reason, { field: "reason", label: "The reason", multiline: true }) : null) || "";
+  if (cleaned.length === 0) throw httpError(400, "Give a reason for rejecting");
+  if (cleaned.length > NOTE_MAX) throw httpError(400, `The reason must be ${NOTE_MAX} characters or fewer`);
+  return cleaned;
 }
 
 module.exports = { REASONS, NOTE_MAX, UUID_RE, peso, validateAdjustmentBody, describeAdjustment, validateRejectionReason };

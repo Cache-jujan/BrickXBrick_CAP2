@@ -13,6 +13,7 @@
 const db = require("./db");
 const r2 = require("./r2");
 const { isUUID } = require("./uuid");
+const { text: cleanTypedText } = require("./inputRules");
 const { notify } = require("./notify");
 
 const SLOTS = ["Morning", "Midday", "EndOfDay"];
@@ -107,7 +108,7 @@ function cleanText(value, field, { required, max }) {
     return null;
   }
   if (typeof value !== "string") throw new CheckinError(400, "INVALID_FIELDS", `${field} must be text`);
-  const text = value.trim();
+  const text = cleanTypedText(value, { multiline: true }) || "";
   if (!text) {
     if (required) throw new CheckinError(400, "INVALID_FIELDS", `${field} is required`);
     return null;
