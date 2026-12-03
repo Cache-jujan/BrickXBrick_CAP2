@@ -49,6 +49,8 @@ router.post("/read", requireRole("General Manager"), (req, res, next) => {
       fields: result.fields,
       flags: result.flags,
       found: result.found,
+      checks: result.checks,
+      missing: result.missing,
       proposal,
       suggested,
     });

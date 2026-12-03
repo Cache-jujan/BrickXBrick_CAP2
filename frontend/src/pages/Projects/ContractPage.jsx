@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getContract, extractContractFile, saveContract, recordPayment, voidPayment } from "../../api/contractApi";
 import { extractErrorMessage } from "../../api/client";
+import { ContractChecklist } from "../../components/projects/ContractChecklist";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
@@ -116,6 +117,7 @@ export function ContractPage() {
   const [mode, setMode] = useState("view"); // "view" | "form"
   const [form, setForm] = useState(toForm(null));
   const [flags, setFlags] = useState([]);
+  const [checks, setChecks] = useState([]);
   const [readFileName, setReadFileName] = useState("");
   const [readFailed, setReadFailed] = useState(false);
   const [differenceWarnings, setDifferenceWarnings] = useState([]);
@@ -184,6 +186,7 @@ export function ContractPage() {
     setActionError("");
     setFieldErrors({});
     setFlags([]);
+    setChecks([]);
     setReadFileName("");
     setDifferenceWarnings([]);
     setConfirmChecked(false);
@@ -201,6 +204,7 @@ export function ContractPage() {
       const fromDoc = toForm(result.fields);
       setForm(Object.fromEntries(CONTRACT_FIELDS.map((key) => [key, fromDoc[key] !== "" ? fromDoc[key] : base[key]])));
       setFlags(result.flags || []);
+      setChecks(result.checks || []);
       setReadFileName(result.fileName);
       setDifferenceWarnings([]);
       setConfirmChecked(false);
@@ -215,6 +219,7 @@ export function ContractPage() {
       setData(resp);
       setMode("view");
       setFlags([]);
+      setChecks([]);
       setReadFailed(false);
       setDifferenceWarnings([]);
       setNotice(t("contract.saved"));
@@ -405,11 +410,14 @@ export function ContractPage() {
             {t("contract.read_note")}
           </p>
 
-          {flags.length > 0 && (
+          <ContractChecklist checks={checks} />
+
+          {/* The checklist above words every per-field problem in the person's language; what is left is general notes. */}
+          {(checks.length > 0 ? flags.filter((f) => !f.field) : flags).length > 0 && (
             <section className="bom-checks" aria-labelledby="contract-flags-title">
               <h2 id="contract-flags-title" className="bom-checks-title">{t("contract.flags_title")}</h2>
               <ul className="bom-list">
-                {flags.map((f, i) => (
+                {(checks.length > 0 ? flags.filter((f) => !f.field) : flags).map((f, i) => (
                   <li key={i} className={f.level === "warning" ? "bom-check-warning" : "bom-check-info"}>{f.message}</li>
                 ))}
               </ul>

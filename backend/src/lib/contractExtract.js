@@ -11,6 +11,7 @@
 
 const { round2 } = require("./bomRules");
 const { peso } = require("./contractRules");
+const { readAmountInWords, buildContractChecks } = require("./contractCheck");
 const { assertZipIsReasonable, assertNoActiveContent, readZipEntry } = require("./zipGuard");
 
 function unreadable(message) {
@@ -132,12 +133,15 @@ function settleRate({ figure, words, implied }, label, flags, field) {
 
 /**
  * Propose the contract fields from the contract's text.
- * Returns { fields, flags, found }:
+ * Returns { fields, flags, found, checks, missing }:
  *   fields  values for the form (a key is missing when it wasn't found)
  *   flags   [{ field, level: "warning" | "info", message }]
  *   found   how many of the form's main fields were filled in
+ *   checks  the checklist, one line per field: ok / missing / warning (lib/contractCheck.js)
+ *   missing the keys of the fields that were not found
+ * opts.today (YYYY-MM-DD) is for tests; it decides what counts as a date in the future.
  */
-function parseContractText(rawText) {
+function parseContractText(rawText, opts = {}) {
   const flat = String(rawText || "").replace(/\s+/g, " ").trim();
   const fields = {};
   const flags = [];
@@ -159,7 +163,7 @@ function parseContractText(rawText) {
     fields.contractorAddress = contractor[3].trim();
   }
 
-  const amountMatch = new RegExp(String.raw`CONTRACT\s+AMOUNT\s+shall\s+be\s*\(?\s*${MONEY}`, "i").exec(flat);
+  const amountMatch = new RegExp(String.raw`CONTRACT\s+AMOUNT\s+shall\s+be\s*(?:[A-Za-z][A-Za-z ,\-]*?(?:\s+and\s+\d{1,2}\s*\/\s*100)?\s*Pesos?\s*)?\(?\s*${MONEY}`, "i").exec(flat);
   const contractAmount = amountMatch ? toAmount(amountMatch[1]) : null;
   if (contractAmount) fields.contractAmount = contractAmount;
 
@@ -197,23 +201,50 @@ function parseContractText(rawText) {
       });
     }
   }
+  const inconsistent = new Set(flags.filter((f) => f.level === "warning" && /not consistent/.test(f.message)).map((f) => f.field));
+  let downAmountMismatch = null;
+  if (fields.contractAmount && downAmount && impliedDown !== null) {
+    const expectedAmount = round2((fields.contractAmount * (fields.downPaymentPercent ?? impliedDown)) / 100);
+    if (Math.abs(expectedAmount - downAmount) > 1) downAmountMismatch = { written: downAmount, expected: expectedAmount };
+  }
+  const { checks, missing } = buildContractChecks(fields, {
+    amountInWords: readAmountInWords(flat),
+    downAmountMismatch,
+    inconsistent,
+    today: opts.today,
+  });
+  const wordsFlag = checks.find((c) => c.code === "amount_words_mismatch");
+  if (wordsFlag) {
+    flags.push({
+      field: "contractAmount",
+      level: "warning",
+      message: `The contract amount in words (${peso(wordsFlag.values.words)}) doesn't match the figure (${peso(wordsFlag.values.figure)}). Check it against the signed copy.`,
+    });
+  }
+  const futureFlag = checks.find((c) => c.code === "future_date");
+  if (futureFlag) {
+    flags.push({ field: "contractDate", level: "warning", message: `The contract date (${futureFlag.values.date}) is in the future. Check it against the signed copy.` });
+  }
+  if (checks.find((c) => c.code === "duration_not_positive")) {
+    flags.push({ field: "durationWorkingDays", level: "warning", message: "The number of working days must be more than zero." });
+  }
   flags.push({
     field: null,
     level: "info",
     message: "The contract has no start or end date, only a number of working days. The project's own dates are not changed.",
   });
 
-  return { fields, flags, found: expected.filter((k) => fields[k] !== undefined).length };
+  return { fields, flags, found: expected.filter((k) => fields[k] !== undefined).length, checks, missing };
 }
 
 /** Read an uploaded contract file. Only .docx is supported for now. */
-function extractContract(buffer, fileName) {
+function extractContract(buffer, fileName, opts = {}) {
   const name = String(fileName || "").toLowerCase();
   if (name.endsWith(".pdf")) {
     throw unreadable("PDF and scanned contracts can't be read automatically yet. Type the details in, or upload the Word (.docx) version.");
   }
   if (!name.endsWith(".docx")) throw unreadable("Upload the contract as a Word .docx file.");
-  const result = parseContractText(docxToText(buffer));
+  const result = parseContractText(docxToText(buffer), opts);
   return { fileName: String(fileName), ...result };
 }
 
