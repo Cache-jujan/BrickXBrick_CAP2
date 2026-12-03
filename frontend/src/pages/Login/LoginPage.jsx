@@ -28,7 +28,7 @@ export function LoginPage() {
   const location = useLocation();
   const successMessage = location.state?.successMessage;
 
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -39,7 +39,7 @@ export function LoginPage() {
     setError("");
     setSubmitting(true);
     try {
-      const result = await login(email, password);
+      const result = await login(identifier, password);
       const destination = result.redirectPath || ROLE_DASHBOARDS[result.user.role] || "/";
       navigate(destination, { replace: true });
     } catch (err) {
@@ -63,13 +63,16 @@ export function LoginPage() {
 
         <div className="login-field-icon-wrap">
           <Field
-            label={t("login.email")}
-            type="email"
+            label={t("login.identifier")}
+            type="text"
             required
-            autoComplete="email"
-            placeholder="you@gmail.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={t("login.identifier_ph")}
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
             className="login-field-icon"
           />
           <span className="login-field-prefix">

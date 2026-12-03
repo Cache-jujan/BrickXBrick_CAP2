@@ -19,7 +19,7 @@ async function startApp(limits) {
   app.use("/api/me/change-password", rl.changePassword);
   app.use(express.json());
   // Login stub: the password "right" succeeds, anything else is a 401.
-  app.post("/api/auth/login", (req, res) => (req.body.password === "right" ? res.json({ ok: true }) : res.status(401).json({ error: "Invalid email or password" })));
+  app.post("/api/auth/login", (req, res) => (req.body.password === "right" ? res.json({ ok: true }) : res.status(401).json({ error: "Invalid email, username or password" })));
   app.post("/api/me/change-password", (req, res) => (req.body.password === "right" ? res.json({ ok: true }) : res.status(401).json({ error: "wrong" })));
   app.get("/api/ping", (req, res) => res.json({ ok: true }));
   const server = http.createServer(app);

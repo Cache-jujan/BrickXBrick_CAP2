@@ -85,17 +85,33 @@ test("the schedule splits the contract amount into down payment, billings and re
 });
 
 test("a payment needs a valid type, amount and date", () => {
-  const ok = validatePaymentBody({ kind: "Progress Billing", amount: "150000.50", receivedOn: "2026-11-10", workDonePercent: 35 }, TODAY);
+  const ok = validatePaymentBody({ kind: "Progress Billing", amount: "150000.50", receivedOn: "2026-11-10", referenceNo: "OR-1042", workDonePercent: 35 }, TODAY);
   assert.deepEqual(ok.errors, []);
   assert.equal(ok.value.amount, 150000.5);
   assert.equal(ok.value.workDonePercent, 35);
 
-  const bad = validatePaymentBody({ kind: "Gift", amount: 0, receivedOn: "2027-01-01" }, TODAY);
+  const bad = validatePaymentBody({ kind: "Gift", amount: 0, receivedOn: "2027-01-01", referenceNo: "OR-1" }, TODAY);
   assert.deepEqual(bad.errors.map((e) => e.field), ["kind", "amount", "receivedOn"]);
 });
 
+test("a payment needs its reference (OR or bank): missing, blank or too short is refused", () => {
+  const base = { kind: "Down Payment", amount: 560000, receivedOn: "2026-10-21" };
+  for (const referenceNo of [undefined, null, "", "   ", "A"]) {
+    const r = validatePaymentBody({ ...base, referenceNo }, TODAY);
+    assert.deepEqual(r.errors.map((e) => e.field), ["referenceNo"], `referenceNo ${JSON.stringify(referenceNo)}`);
+  }
+  assert.match(validatePaymentBody(base, TODAY).errors[0].message, /Reference \(OR or bank\) is required/);
+  assert.match(validatePaymentBody({ ...base, referenceNo: "x".repeat(101) }, TODAY).errors[0].message, /100 characters or fewer/);
+});
+
+test("the reference is kept tidy: extra spaces collapse", () => {
+  const r = validatePaymentBody({ kind: "Down Payment", amount: 560000, receivedOn: "2026-10-21", referenceNo: "  BDO   transfer  8841 " }, TODAY);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.value.referenceNo, "BDO transfer 8841");
+});
+
 test("work done is only kept on a progress billing", () => {
-  const r = validatePaymentBody({ kind: "Down Payment", amount: 560000, receivedOn: "2026-10-21", workDonePercent: 10 }, TODAY);
+  const r = validatePaymentBody({ kind: "Down Payment", amount: 560000, receivedOn: "2026-10-21", referenceNo: "OR-7", workDonePercent: 10 }, TODAY);
   assert.equal(r.value.workDonePercent, null);
 });
 

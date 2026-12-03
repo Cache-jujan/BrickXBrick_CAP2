@@ -32,6 +32,7 @@ import { EditTimelineModal } from "../../components/milestones/EditTimelineModal
 import { ManagerPicker } from "../../components/projects/ManagerPicker";
 import { BackLink } from "../../components/ui/BackLink";
 import { ExpenseProtection } from "../../components/blockchain/ExpenseProtection";
+import { ProjectActivity } from "../../components/audit/ProjectActivity";
 import { useLocale } from "../../i18n/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
 import "./ProjectDetailPage.css";
@@ -919,6 +920,8 @@ export function ProjectDetailPage() {
           </div>
         </Card>
       )}
+
+      {canViewTaskDocuments && <ProjectActivity projectId={project.projectid} />}
 
       <section className="record-protection" aria-labelledby="record-protection-title">
         <div className="section-head">

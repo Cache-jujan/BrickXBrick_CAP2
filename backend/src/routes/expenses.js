@@ -12,10 +12,19 @@ const { receiptImageExists } = require("../lib/receiptStorage");
 const { EXPENSE_COLUMNS, classifyBir, normalizeBirFields, normalizeLineItems, computeQuantityFromLineItems } = require("../lib/receiptFields");
 const { assertProjectActive } = require("../lib/projectRules");
 const { checkBudget, loadRemainingBudgetCents, SUBMIT_NOTE_MAX } = require("../lib/ticketBudget");
+
+// The Purchaser's note to the PM: text only, control characters removed. Over-long text is cut to
+// the limit, as before (the field is optional, so it never blocks a submission).
+function cleanSubmitNote(value) {
+  if (typeof value !== "string") return "";
+  const cleaned = text(value, { field: "submitNote", label: "Note", multiline: true }) || "";
+  return Array.from(cleaned).slice(0, SUBMIT_NOTE_MAX).join("");
+}
 const { assertProjectNotTerminated } = require("../lib/projectHold");
 const { screenOrFlag } = require("../lib/screenExpense");
 const { canonicalizeExpenseV2, submitHashWithTimeout } = require("../lib/blockchainService");
 const { LIMITS, text, amount: cleanAmount } = require("../lib/inputRules");
+const { recordAudit } = require("../lib/audit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -199,7 +208,7 @@ router.post("/", requireRole("Purchaser", "Site Manager", "General Manager", "Pr
         }
 
         // The Purchaser's reason for finishing under budget (shown to the PM).
-        const submitNote = typeof req.body.submitNote === "string" ? req.body.submitNote.trim().slice(0, SUBMIT_NOTE_MAX) : "";
+        const submitNote = cleanSubmitNote(req.body.submitNote);
 
         // Strict budget: checked and saved in one transaction, with the request row locked, so
         // two submissions cannot both slip under the cap.
@@ -484,6 +493,11 @@ router.patch("/:id/approve", requireRole("Project Manager", "General Manager"), 
                 "UPDATE FraudFlags SET resolution = 'Approved', reviewedBy = $1, resolvedAt = NOW() WHERE expenseID = $2 AND resolution = 'Pending'",
                 [req.user.id, req.params.id]
             );
+            await recordAudit(client, {
+                actor: req.user, projectId: expense.projectid, action: "expense_approved", entityType: "Expense",
+                entityId: req.params.id, field: "status", oldValue: "Pending", newValue: "Approved",
+                details: { vendor: expense.vendorname, amount: Number(expense.amount) },
+            });
             if (expense.submittedby !== req.user.id) {
                 await client.query(
                     `INSERT INTO notifications (recipientId, type, relatedEntityType, relatedEntityId, message)
@@ -570,6 +584,11 @@ router.patch("/:id/reject", requireRole("Project Manager", "General Manager"), a
                 "UPDATE FraudFlags SET resolution = 'Rejected', reviewedBy = $1, resolvedAt = NOW() WHERE expenseID = $2 AND resolution = 'Pending'",
                 [req.user.id, req.params.id]
             );
+            await recordAudit(client, {
+                actor: req.user, projectId: expense.projectid, action: "expense_rejected", entityType: "Expense",
+                entityId: req.params.id, field: "status", oldValue: "Pending", newValue: "Rejected", reason: reason.trim(),
+                details: { vendor: expense.vendorname, amount: Number(expense.amount) },
+            });
             await client.query(
                 `INSERT INTO notifications (recipientId, type, relatedEntityType, relatedEntityId, message)
                  VALUES ($1, 'ExpenseRejected', 'Expense', $2, $3)`,
@@ -650,7 +669,7 @@ router.patch("/:id/resubmit", requireRole("Purchaser"), async (req, res, next) =
         }
         // The receipt total; replaced inside the transaction by the request's own lines once its ticket is read.
         let quantity = computeQuantityFromLineItems(storedLineItems);
-        const resubmitNote = typeof req.body?.submitNote === "string" ? req.body.submitNote.trim().slice(0, SUBMIT_NOTE_MAX) : "";
+        const resubmitNote = cleanSubmitNote(req.body?.submitNote);
 
         // Normalize BIR fields so Layer 1's exact match can't be dodged.
         const bir = normalizeBirFields({ tin, birPermitNumber, birNumber });

@@ -12,6 +12,7 @@
 //   POST   /extract                  GM              read an uploaded .docx, PROPOSE values (saves nothing)
 //   PUT    /                         GM              confirm / update the contract
 //   POST   /payments                 GM              record money received
+//   POST   /payments/:paymentId/proof GM             attach the proof (photo or PDF) to a payment, once
 //   PATCH  /payments/:paymentId/void GM              void a wrong payment (reason required)
 //
 // A payment is never edited or deleted, only voided with a reason, so the
@@ -37,6 +38,15 @@ const {
   ledgerSummary,
   peso,
 } = require("../lib/contractRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit, recordAudits, diffFields } = require("../lib/audit");
+const { MAX_PROOF_BYTES, isAllowedProofMime, checkProofFile, storePaymentProof, deletePaymentProof } = require("../lib/paymentProof");
+
+// The contract values whose history is kept (who changed the amount, the dates, the terms).
+const CONTRACT_AUDIT_FIELDS = [
+  "contractRef", "contractDate", "ownerName", "contractorName", "contractAmount",
+  "downPaymentPercent", "retentionPercent", "durationWorkingDays", "warrantyMonths",
+];
 
 const router = express.Router({ mergeParams: true });
 router.use(requireAuth);
@@ -65,9 +75,19 @@ const upload = multer({
   },
 });
 
+// The proof of a payment: one photo or PDF in the field "proof", kept in memory until it is checked.
+const proofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_PROOF_BYTES, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (!isAllowedProofMime(file.mimetype)) return cb(httpError(400, "Upload the proof as a JPG, PNG, WebP or PDF file."));
+    cb(null, true);
+  },
+});
+
 function sendError(res, err) {
   if (err instanceof multer.MulterError) {
-    const message = err.code === "LIMIT_FILE_SIZE" ? "The file is larger than 5 MB." : err.message;
+    const message = err.code === "LIMIT_FILE_SIZE" ? `The file is larger than ${err.field === "proof" ? MAX_PROOF_BYTES / (1024 * 1024) : 5} MB.` : err.message;
     return res.status(400).json({ error: message });
   }
   // Two requests recorded the same down payment or retention at once: the
@@ -76,7 +96,7 @@ function sendError(res, err) {
     return res.status(409).json({ error: "That payment is already recorded. Refresh the page." });
   }
   if (!err.status) console.error("Contract route error:", err);
-  res.status(err.status || 500).json({ error: err.status ? err.message : "Internal server error", ...(err.details || {}) });
+  res.status(err.status || 500).json({ error: err.status ? err.message : GENERIC_ERROR_MESSAGE, ...(err.details || {}) });
 }
 
 const runnerOf = (target) => (typeof target === "function" ? target : (t, p) => target.query(t, p));
@@ -144,7 +164,7 @@ async function loadPayments(target, contractId) {
   const result = await runnerOf(target)(
     `SELECT p.paymentid, p.kind, p.amount::text AS amount, to_char(p.receivedon, 'YYYY-MM-DD') AS receivedon,
             p.referenceno, p.workdonepercent::text AS workdonepercent, p.note,
-            p.recordedat, ur.name AS recordedbyname,
+            p.proofurl, p.recordedat, ur.name AS recordedbyname,
             p.voidedat, p.voidreason, uv.name AS voidedbyname
        FROM clientpayments p
        JOIN users ur ON ur.userid = p.recordedby
@@ -161,6 +181,7 @@ async function loadPayments(target, contractId) {
     referenceNo: r.referenceno,
     workDonePercent: num(r.workdonepercent),
     note: r.note,
+    proofUrl: r.proofurl,
     recordedAt: r.recordedat,
     recordedByName: r.recordedbyname,
     voidedAt: r.voidedat,
@@ -289,7 +310,7 @@ router.put("/", requireRole(GM), async (req, res) => {
         throw err;
       }
 
-      await client.query(
+      const saved = await client.query(
         `INSERT INTO projectcontracts
            (projectid, contractref, contractdate, ownername, contractorname, contractorrep, contractoraddress,
             scope, sitelocation, contractamount, downpaymentpercent, retentionpercent,
@@ -305,7 +326,8 @@ router.put("/", requireRole(GM), async (req, res) => {
            retentionpercent = EXCLUDED.retentionpercent, durationworkingdays = EXCLUDED.durationworkingdays,
            warrantymonths = EXCLUDED.warrantymonths,
            sourcefilename = COALESCE(EXCLUDED.sourcefilename, projectcontracts.sourcefilename),
-           updatedby = $16::uuid, updatedat = NOW()`,
+           updatedby = $16::uuid, updatedat = NOW()
+       RETURNING contractid`,
         [
           project.projectid,
           value.contractRef,
@@ -325,6 +347,20 @@ router.put("/", requireRole(GM), async (req, res) => {
           req.user.id,
         ]
       );
+      // Audit trail: a new contract is one row; a changed one keeps each old and new value.
+      const contractId = saved.rows[0].contractid;
+      const base = { actor: req.user, projectId: project.projectid, entityType: "Contract", entityId: contractId };
+      if (!existing) {
+        await recordAudit(client, {
+          ...base, action: "contract_created", field: "contractAmount", newValue: value.contractAmount,
+          details: { contractRef: value.contractRef, contractorName: value.contractorName, fileName: value.sourceFileName },
+        });
+      } else {
+        await recordAudits(
+          client,
+          diffFields(existing, value, CONTRACT_AUDIT_FIELDS, { ...base, action: "contract_updated" })
+        );
+      }
       return buildPayload(client, project, req.user);
     });
     res.json(payload);
@@ -356,16 +392,69 @@ router.post("/payments", requireRole(GM), async (req, res) => {
         workDonePercent = (await loadFigures(client, project.projectid)).workDonePercent;
       }
 
-      await client.query(
+      const recorded = await client.query(
         `INSERT INTO clientpayments
            (contractid, projectid, kind, amount, receivedon, referenceno, workdonepercent, note, recordedby)
-         VALUES ($1::uuid, $2::uuid, $3, $4::numeric, $5::date, $6, $7::numeric, $8, $9::uuid)`,
+         VALUES ($1::uuid, $2::uuid, $3, $4::numeric, $5::date, $6, $7::numeric, $8, $9::uuid)
+         RETURNING paymentid`,
         [contract.contractId, project.projectid, value.kind, value.amount, value.receivedOn, value.referenceNo, workDonePercent, value.note, req.user.id]
       );
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "payment_recorded", entityType: "Payment",
+        entityId: recorded.rows[0].paymentid, field: "amount", newValue: value.amount,
+        details: { kind: value.kind, receivedOn: value.receivedOn, referenceNo: value.referenceNo },
+      });
+      // recordedPaymentId lets the page attach a proof to the payment it has just recorded.
+      return { ...(await buildPayload(client, project, req.user)), recordedPaymentId: recorded.rows[0].paymentid };
+    });
+    res.status(201).json(payload);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// POST /payments/:paymentId/proof: multipart field "proof" (JPG, PNG, WebP or PDF, up to 10 MB).
+// Adds the picture of the deposit slip or transfer to a recorded payment. It is added once: a
+// payment is never edited, so a wrong upload is fixed by voiding the payment and recording it
+// again. The file is checked by its real bytes, stored in the private bucket, and written with
+// its audit row in one transaction; if the save fails the stored file is removed again.
+router.post("/payments/:paymentId/proof", requireRole(GM), (req, res, next) => {
+  proofUpload.single("proof")(req, res, (err) => (err ? sendError(res, err) : next()));
+}, async (req, res) => {
+  let storedUrl = null;
+  try {
+    if (!UUID_RE.test(String(req.params.paymentId))) throw httpError(404, "Payment not found");
+    if (!req.file) throw httpError(400, 'Attach the proof in the "proof" field');
+    const safeProof = await checkProofFile(req.file);
+    req.file.buffer = safeProof.buffer;
+    req.file.mimetype = safeProof.mimetype;
+
+    const payload = await withTransaction(async (client) => {
+      const project = await loadProject(client, req.params.projectId, { lock: true });
+      if (project.status === "Cancelled") throw httpError(409, "A cancelled project can't take new payment proofs");
+      const found = await client.query(
+        `SELECT voidedat, proofurl, amount::text AS amount, kind
+           FROM clientpayments WHERE paymentid = $1::uuid AND projectid = $2::uuid FOR UPDATE`,
+        [req.params.paymentId, project.projectid]
+      );
+      if (found.rowCount === 0) throw httpError(404, "Payment not found");
+      if (found.rows[0].voidedat) throw httpError(409, "A voided payment can't take a proof");
+      if (found.rows[0].proofurl) {
+        throw httpError(409, "That payment already has a proof. To change it, void the payment and record it again.");
+      }
+
+      storedUrl = await storePaymentProof(req.file.buffer, req.file.mimetype);
+      await client.query(`UPDATE clientpayments SET proofurl = $2 WHERE paymentid = $1::uuid`, [req.params.paymentId, storedUrl]);
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "payment_proof_added", entityType: "Payment",
+        entityId: req.params.paymentId,
+        details: { kind: found.rows[0].kind, amount: Number(found.rows[0].amount), fileType: req.file.mimetype, sizeBytes: req.file.size },
+      });
       return buildPayload(client, project, req.user);
     });
     res.status(201).json(payload);
   } catch (err) {
+    if (storedUrl) await deletePaymentProof(storedUrl);
     sendError(res, err);
   }
 });
@@ -385,7 +474,7 @@ router.patch("/payments/:paymentId/void", requireRole(GM), async (req, res) => {
     const payload = await withTransaction(async (client) => {
       const project = await loadProject(client, req.params.projectId, { lock: true });
       const found = await client.query(
-        `SELECT voidedat FROM clientpayments WHERE paymentid = $1::uuid AND projectid = $2::uuid FOR UPDATE`,
+        `SELECT voidedat, amount::text AS amount, kind FROM clientpayments WHERE paymentid = $1::uuid AND projectid = $2::uuid FOR UPDATE`,
         [req.params.paymentId, project.projectid]
       );
       if (found.rowCount === 0) throw httpError(404, "Payment not found");
@@ -395,6 +484,11 @@ router.patch("/payments/:paymentId/void", requireRole(GM), async (req, res) => {
         `UPDATE clientpayments SET voidedat = NOW(), voidedby = $2::uuid, voidreason = $3 WHERE paymentid = $1::uuid`,
         [req.params.paymentId, req.user.id, reason]
       );
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "payment_voided", entityType: "Payment",
+        entityId: req.params.paymentId, field: "status", oldValue: "Recorded", newValue: "Voided", reason,
+        details: { amount: Number(found.rows[0].amount), kind: found.rows[0].kind },
+      });
       return buildPayload(client, project, req.user);
     });
     res.json(payload);

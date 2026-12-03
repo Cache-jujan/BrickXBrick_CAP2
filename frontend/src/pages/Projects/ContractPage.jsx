@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getContract, extractContractFile, saveContract, recordPayment, voidPayment } from "../../api/contractApi";
+import { getContract, extractContractFile, saveContract, recordPayment, voidPayment, uploadPaymentProof } from "../../api/contractApi";
 import { extractErrorMessage } from "../../api/client";
+import { ContractChecklist } from "../../components/projects/ContractChecklist";
 import { Badge } from "../../components/ui/Badge";
 import { Banner } from "../../components/ui/Banner";
 import { Button } from "../../components/ui/Button";
@@ -10,6 +11,7 @@ import { BackLink } from "../../components/ui/BackLink";
 import { BomDropZone } from "../../components/bom/BomDropZone";
 import { useLocale } from "../../i18n/LocaleProvider";
 import { formatAmountInput, parseAmountInput } from "../../utils/amountInput";
+import { PROOF_ACCEPT, proofFileProblem, formatFileSize } from "../../utils/paymentProof";
 import "./BomPage.css"; // the contract page shares the BOM page's layout, totals strip and table
 import "./ContractPage.css";
 
@@ -116,6 +118,7 @@ export function ContractPage() {
   const [mode, setMode] = useState("view"); // "view" | "form"
   const [form, setForm] = useState(toForm(null));
   const [flags, setFlags] = useState([]);
+  const [checks, setChecks] = useState([]);
   const [readFileName, setReadFileName] = useState("");
   const [readFailed, setReadFailed] = useState(false);
   const [differenceWarnings, setDifferenceWarnings] = useState([]);
@@ -125,6 +128,14 @@ export function ContractPage() {
   const [payForm, setPayForm] = useState({});
   const [voidTarget, setVoidTarget] = useState(null);
   const [voidReason, setVoidReason] = useState("");
+  // The proof of a payment: a photo or PDF, optional. proofInput belongs to the dialog,
+  // rowProofInput to the "Add proof" button on a payment already in the history.
+  const proofInput = useRef(null);
+  const rowProofInput = useRef(null);
+  const [rowProofFor, setRowProofFor] = useState(null);
+  const [proofFile, setProofFile] = useState(null);
+  const [proofPreview, setProofPreview] = useState("");
+  const [proofProblem, setProofProblem] = useState("");
 
   const [busy, setBusy] = useState("");
   const [actionError, setActionError] = useState("");
@@ -146,6 +157,17 @@ export function ContractPage() {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A small picture of the chosen proof (a PDF has none). The address is freed when it changes.
+  useEffect(() => {
+    if (!proofFile || !String(proofFile.type).startsWith("image/")) {
+      setProofPreview("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(proofFile);
+    setProofPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [proofFile]);
 
   // One wrapper for every server action: busy flag, field errors, the BOM-price confirmation.
   async function run(kind, fn, fallback) {
@@ -184,6 +206,7 @@ export function ContractPage() {
     setActionError("");
     setFieldErrors({});
     setFlags([]);
+    setChecks([]);
     setReadFileName("");
     setDifferenceWarnings([]);
     setConfirmChecked(false);
@@ -201,6 +224,7 @@ export function ContractPage() {
       const fromDoc = toForm(result.fields);
       setForm(Object.fromEntries(CONTRACT_FIELDS.map((key) => [key, fromDoc[key] !== "" ? fromDoc[key] : base[key]])));
       setFlags(result.flags || []);
+      setChecks(result.checks || []);
       setReadFileName(result.fileName);
       setDifferenceWarnings([]);
       setConfirmChecked(false);
@@ -215,14 +239,38 @@ export function ContractPage() {
       setData(resp);
       setMode("view");
       setFlags([]);
+      setChecks([]);
       setReadFailed(false);
       setDifferenceWarnings([]);
       setNotice(t("contract.saved"));
     }, t("contract.save_failed"));
   }
 
+  const proofProblemText = (problem) =>
+    problem === "type" ? t("contract.proof_bad_type") : problem === "size" ? t("contract.proof_too_big") : t("contract.proof_empty");
+
+  function chooseProof(file) {
+    if (!file) return;
+    const problem = proofFileProblem(file);
+    if (problem) {
+      setProofFile(null);
+      setProofProblem(proofProblemText(problem));
+    } else {
+      setProofFile(file);
+      setProofProblem("");
+    }
+    if (proofInput.current) proofInput.current.value = "";
+  }
+
+  function clearProof() {
+    setProofFile(null);
+    setProofProblem("");
+    if (proofInput.current) proofInput.current.value = "";
+  }
+
   function openPayment() {
     const summary = data.summary;
+    clearProof();
     const hasDown = (data.payments || []).some((p) => !p.voidedAt && p.kind === "Down Payment");
     const kind = hasDown ? "Progress Billing" : "Down Payment";
     setActionError("");
@@ -254,10 +302,45 @@ export function ContractPage() {
       if (payForm.kind === "Progress Billing" && String(payForm.workDonePercent).trim() !== "") {
         body.workDonePercent = String(payForm.workDonePercent).trim();
       }
-      setData(await recordPayment(id, body));
+      const recorded = await recordPayment(id, body);
+      // The payment is saved first. If the proof then fails to upload, the payment stays (it is
+      // real money received) and the row offers "Add proof" so the GM can try again.
+      let latest = recorded;
+      let proofFailed = false;
+      if (proofFile && recorded.recordedPaymentId) {
+        try {
+          latest = await uploadPaymentProof(id, recorded.recordedPaymentId, proofFile);
+        } catch {
+          proofFailed = true;
+        }
+      }
+      setData(latest);
       setDialog(null);
-      setNotice(t("contract.pay_saved"));
+      clearProof();
+      setNotice(proofFailed ? t("contract.pay_saved_no_proof") : t("contract.pay_saved"));
     }, t("contract.pay_failed"));
+  }
+
+  function startRowProof(paymentId) {
+    setRowProofFor(paymentId);
+    rowProofInput.current?.click();
+  }
+
+  async function handleRowProof(file) {
+    const paymentId = rowProofFor;
+    if (rowProofInput.current) rowProofInput.current.value = "";
+    if (!file || !paymentId) return;
+    const problem = proofFileProblem(file);
+    if (problem) {
+      setNotice("");
+      setActionError(proofProblemText(problem));
+      return;
+    }
+    await run("proof", async () => {
+      setData(await uploadPaymentProof(id, paymentId, file));
+      setNotice(t("contract.proof_added"));
+    }, t("contract.proof_failed"));
+    setRowProofFor(null);
   }
 
   function openVoid(payment) {
@@ -405,11 +488,14 @@ export function ContractPage() {
             {t("contract.read_note")}
           </p>
 
-          {flags.length > 0 && (
+          <ContractChecklist checks={checks} />
+
+          {/* The checklist above words every per-field problem in the person's language; what is left is general notes. */}
+          {(checks.length > 0 ? flags.filter((f) => !f.field) : flags).length > 0 && (
             <section className="bom-checks" aria-labelledby="contract-flags-title">
               <h2 id="contract-flags-title" className="bom-checks-title">{t("contract.flags_title")}</h2>
               <ul className="bom-list">
-                {flags.map((f, i) => (
+                {(checks.length > 0 ? flags.filter((f) => !f.field) : flags).map((f, i) => (
                   <li key={i} className={f.level === "warning" ? "bom-check-warning" : "bom-check-info"}>{f.message}</li>
                 ))}
               </ul>
@@ -656,6 +742,7 @@ export function ContractPage() {
                     <th className="num">{t("contract.table_balance")}</th>
                     <th className="num">{t("contract.table_work")}</th>
                     <th>{t("contract.table_ref")}</th>
+                    <th>{t("contract.table_proof")}</th>
                     <th>{t("contract.table_by")}</th>
                     <th className="bom-col-act"><span className="visually-hidden">{t("contract.void")}</span></th>
                   </tr>
@@ -678,6 +765,15 @@ export function ContractPage() {
                       <td className="num">{balance === null ? "—" : peso(balance)}</td>
                       <td className="num">{p.workDonePercent === null ? "" : `${p.workDonePercent}%`}</td>
                       <td>{p.referenceNo || ""}</td>
+                      <td>
+                        {p.proofUrl ? (
+                          <a className="contract-proof-link" href={p.proofUrl} target="_blank" rel="noopener noreferrer">{t("contract.proof_view")}</a>
+                        ) : data.canRecordPayments && !p.voidedAt ? (
+                          <button type="button" className="bom-text-btn" disabled={Boolean(busy)} onClick={() => startRowProof(p.paymentId)}>
+                            {busy === "proof" && rowProofFor === p.paymentId ? t("contract.proof_uploading") : t("contract.proof_add")}
+                          </button>
+                        ) : null}
+                      </td>
                       <td>{p.recordedByName}</td>
                       <td>
                         {data.canRecordPayments && !p.voidedAt && (
@@ -694,10 +790,13 @@ export function ContractPage() {
         </>
       )}
 
+      <input ref={rowProofInput} type="file" accept={PROOF_ACCEPT} hidden onChange={(e) => handleRowProof(e.target.files?.[0])} />
+
       {/* ---- Dialogs ---- */}
       {dialog && (
         <div className="modal-overlay" role="presentation" onClick={() => !busy && setDialog(null)}>
           <div className="modal contract-modal" role="dialog" aria-modal="true" aria-labelledby="contract-dialog-title" onClick={(e) => e.stopPropagation()}>
+            <div className="contract-modal-body">
             {dialog === "payment" && payFigures && (
               <>
                 <h2 id="contract-dialog-title" className="modal-title">{t("contract.payment_title")}</h2>
@@ -757,6 +856,7 @@ export function ContractPage() {
                   />
                   <Field
                     label={t("contract.pay_ref")}
+                    required
                     maxLength={100}
                     value={payForm.referenceNo}
                     error={fieldErrors.referenceNo}
@@ -786,6 +886,37 @@ export function ContractPage() {
                       onChange={(e) => setPayForm((p) => ({ ...p, note: e.target.value }))}
                     />
                   </div>
+                  <div className="contract-span contract-proof">
+                    <span className="field-label">{t("contract.proof_label")}</span>
+                    <input ref={proofInput} type="file" accept={PROOF_ACCEPT} hidden onChange={(e) => chooseProof(e.target.files?.[0])} />
+                    {proofFile ? (
+                      <div className="contract-proof-chosen">
+                        {proofPreview ? (
+                          <img className="contract-proof-thumb" src={proofPreview} alt={t("contract.proof_preview_alt")} />
+                        ) : (
+                          <span className="contract-proof-pdf" aria-hidden="true">PDF</span>
+                        )}
+                        <span className="contract-proof-name">
+                          <strong>{proofFile.name}</strong>
+                          <small>{formatFileSize(proofFile.size)}</small>
+                        </span>
+                        <button type="button" className="bom-text-btn bom-text-danger" onClick={clearProof} disabled={Boolean(busy)}>
+                          {t("contract.proof_remove")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button type="button" className="contract-proof-pick" onClick={() => proofInput.current?.click()} disabled={Boolean(busy)}>
+                        <svg className="contract-proof-pick-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 16V5" />
+                          <path d="M7.5 9.5 12 5l4.5 4.5" />
+                          <path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
+                        </svg>
+                        <span>{t("contract.proof_choose")}</span>
+                      </button>
+                    )}
+                    <p className="contract-proof-help">{t("contract.proof_help")}</p>
+                    {proofProblem && <p className="contract-proof-error" role="alert">{proofProblem}</p>}
+                  </div>
                 </div>
               </>
             )}
@@ -807,11 +938,12 @@ export function ContractPage() {
               </>
             )}
             {actionError && <Banner tone="error" title={actionError} />}
+            </div>
             <div className="modal-actions">
               <Button variant="secondary" onClick={() => setDialog(null)} disabled={Boolean(busy)}>{t("contract.cancel")}</Button>
               {dialog === "payment" && (
-                <Button onClick={handlePayment} disabled={Boolean(busy) || !String(payForm.amount).trim() || !payForm.receivedOn}>
-                  {busy === "payment" ? t("contract.pay_saving") : t("contract.pay_save")}
+                <Button onClick={handlePayment} disabled={Boolean(busy) || !String(payForm.amount).trim() || !payForm.receivedOn || payForm.referenceNo.trim().length < 2}>
+                  {busy === "payment" ? (proofFile ? t("contract.pay_saving_proof") : t("contract.pay_saving")) : t("contract.pay_save")}
                 </Button>
               )}
               {dialog === "void" && (

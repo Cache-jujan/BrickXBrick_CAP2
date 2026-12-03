@@ -7,6 +7,7 @@ const { termsFields } = require("./legal");
 const router = express.Router();
 
 const { LOCKOUT_MINUTES, recordFailedAttempt } = require("../lib/loginLockout");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 
 // Tentative need adjustment if na implement na ang frontend
@@ -20,27 +21,36 @@ const ROLE_DASHBOARDS = {
 
 router.post("/login", async (req, res) => {
   const { password } = req.body;
-  // Emails are not case-sensitive: "CarlReyt@gmail.com" is the same account as "carlreyt@gmail.com".
-  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
-  if (!email || !password) {
-    return res.status(400).json({ error: "email and password are required" });
+  // One sign-in field: an email or a username. Neither is case-sensitive
+  // ("CarlReyt@gmail.com" is "carlreyt@gmail.com"; "JUAN_PM" is "juan_pm").
+  // A username can never contain "@" (3-30 letters, digits or underscores), so
+  // the "@" decides which one it is. Older clients still send the field as "email".
+  const raw = req.body.identifier ?? req.body.email;
+  const identifier = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!identifier || !password || typeof password !== "string") {
+    return res.status(400).json({ error: "Enter your email or username and your password" });
   }
- 
+  // Longer than any email (150) cannot match an account; skip the lookup but answer like a miss.
+  const tooLong = identifier.length > 150;
+  const byEmail = identifier.includes("@");
+
   try {
-    const userResult = await query(
-      `SELECT userid, name, username, email, role, status, lockoutuntil, avatarurl
-       FROM users WHERE LOWER(email) = $1`,
-      [email]
-    );
+    const userResult = tooLong
+      ? { rowCount: 0, rows: [] }
+      : await query(
+          `SELECT userid, name, username, email, role, status, lockoutuntil, avatarurl
+           FROM users WHERE ${byEmail ? "LOWER(email)" : "LOWER(username)"} = $1`,
+          [identifier]
+        );
  
-    // Same generic message whether the email doesn't exist or the password
-    // is wrong: don't leak which one it was.
+    // Same generic message whether the email or username doesn't exist or the
+    // password is wrong: don't leak which one it was.
     const genericFail = () =>
-      res.status(401).json({ error: "Invalid email or password" });
+      res.status(401).json({ error: "Invalid email, username or password" });
  
     if (userResult.rowCount === 0) {
       // Burn roughly the same wall time as a real wrong-password attempt, so response time
-      // does not reveal which emails exist. The .invalid TLD is reserved: no real account can match.
+      // does not reveal which emails or usernames exist. The .invalid TLD is reserved: no real account can match.
       await supabaseAnon.auth.signInWithPassword({ email: "nobody@invalid.invalid", password: "x" }).catch(() => {});
       return genericFail();
     }
@@ -100,7 +110,7 @@ router.post("/login", async (req, res) => {
     });
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -153,7 +163,7 @@ router.post("/refresh", async (req, res) => {
     });
   } catch (err) {
     console.error("DB error in token refresh:", err.message);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 

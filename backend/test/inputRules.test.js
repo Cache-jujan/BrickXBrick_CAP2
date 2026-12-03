@@ -35,6 +35,14 @@ test("text drops control characters and flattens line breaks on one-line fields"
   assert.equal(text("line one\r\nline two", { field: "x", max: 40, multiline: true }), "line one\nline two");
 });
 
+test("text collapses runs of spaces on one-line fields only", () => {
+  assert.equal(text("Juan          Cruz", { field: "x", max: 40 }), "Juan Cruz");
+  assert.equal(text("a \t  b\n\n c", { field: "x", max: 40 }), "a b c");
+  assert.equal(text("a   b\n\nc", { field: "x", max: 40, multiline: true }), "a   b\n\nc");
+  // collapsing happens before the length check: 5 words with 40 spaces between them still fit
+  assert.equal(text(`a${" ".repeat(40)}b`, { field: "x", max: 3 }), "a b");
+});
+
 test("amount accepts numbers and plain numeric text, rounds to centavos", () => {
   assert.equal(amount(12.345, { field: "a" }), 12.35);
   assert.equal(amount("1500.5", { field: "a" }), 1500.5);

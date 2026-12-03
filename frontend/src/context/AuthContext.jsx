@@ -45,8 +45,8 @@ export function AuthProvider({ children }) {
     });
   }, []);
 
-  async function login(email, password) {
-    const result = await loginRequest(email, password);
+  async function login(identifier, password) {
+    const result = await loginRequest(identifier, password);
     // The refresh token and expiry let api/client.js renew the sign-in quietly
     // before the 1-hour access token ends.
     saveSession({ token: result.token, refreshToken: result.refreshToken, expiresAt: result.expiresAt });

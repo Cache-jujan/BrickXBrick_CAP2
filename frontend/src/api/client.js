@@ -1,4 +1,6 @@
 import axios from "axios";
+import { describeApiError } from "../utils/errorMessage";
+import { translate } from "../i18n/translate";
 
 // Base URL comes from Vite env: set VITE_API_URL in .env (see .env.example).
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -137,8 +139,9 @@ apiClient.interceptors.response.use(
   }
 );
 
-// Normalizes backend error shapes ({ error: "..." }) into a plain string
-// so pages don't each re-implement this.
-export function extractErrorMessage(error, fallback = "Something went wrong. Please try again.") {
-  return error?.response?.data?.error || fallback;
+// Turns a failed request into one plain sentence in the chosen language: the server's own message
+// for a mistake the person can fix, a calm connection or "our side" message otherwise (see
+// utils/errorMessage.js). Pages pass their own fallback for the case where nothing better is known.
+export function extractErrorMessage(error, fallback = translate("errors.server_generic")) {
+  return describeApiError(error, fallback, translate);
 }

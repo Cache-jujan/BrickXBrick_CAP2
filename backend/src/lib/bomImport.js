@@ -44,7 +44,10 @@ const LABEL = {
 const CURRENCY_TEXT = new Set(["PHP", "P", "PESO", "PESOS"]);
 
 const { assertZipIsReasonable, assertNoActiveContent } = require("./zipGuard");
+const { stripHidden } = require("./inputRules");
 const MAX_ITEMS = 2000;
+const MAX_FIGURE = 1e10; // quantity and unit cost columns are DECIMAL(12,2)
+const MAX_LINE_COST = 1e13; // the line cost column is DECIMAL(15,2)
 
 // "M ATERIAL COST" -> "MATERIALCOST"
 function normLabel(text) {
@@ -53,7 +56,7 @@ function normLabel(text) {
 
 function cleanText(value) {
   if (value === null || value === undefined) return null;
-  const s = String(value).replace(/\s+/g, " ").trim();
+  const s = stripHidden(String(value)).replace(/\s+/g, " ").trim();
   return s.length ? s : null;
 }
 
@@ -308,6 +311,10 @@ function parseBomRows(rows) {
     if (!unit) problems.push("no unit");
     if (unitCost === null) problems.push("no unit cost");
     else if (unitCost < 0) problems.push("unit cost is negative");
+    // Same limits as the edit screen and the database columns (12,2 and the 15,2 line cost).
+    if (quantity !== null && quantity >= MAX_FIGURE) problems.push("quantity is too large");
+    if (unitCost !== null && unitCost >= MAX_FIGURE) problems.push("unit cost is too large");
+    if (!problems.length && Math.round(quantity * unitCost * 100) / 100 >= MAX_LINE_COST) problems.push("cost is too large");
     if (problems.length) {
       skippedRows.push({ row: r, description: description || null, reason: problems.join(", ") });
       continue;

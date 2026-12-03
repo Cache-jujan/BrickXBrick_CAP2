@@ -25,7 +25,7 @@ const DATETIME_OPTIONS = { dateStyle: "medium", timeStyle: "short" };
 
 export function UserManagementPage() {
   const { user: me } = useAuth();
-  const { t, tv, formatDate } = useLocale();
+  const { t, formatDate } = useLocale();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -34,7 +34,10 @@ export function UserManagementPage() {
 
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState("All");
+  // Two tabs keep switched-off accounts apart from the live ones. Inactive holds both kinds:
+  // turned off by an administrator, and archived by the system after a long idle time.
+  const [tab, setTab] = useState("Active");
+  const [inactiveKind, setInactiveKind] = useState("All"); // Inactive tab only: "All" | "Deactivated" | "Archived"
 
   // { type: "password" | "role" | "deactivate" | "reactivate", user }
   const [dialog, setDialog] = useState(null);
@@ -68,15 +71,31 @@ export function UserManagementPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once; a language change must not refetch
   }, []);
 
-  const visible = useMemo(() => {
+  // Search and role apply to both tabs, so each tab's count says how many matches it holds.
+  const matching = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       if (roleFilter !== "All" && u.role !== roleFilter) return false;
-      if (statusFilter !== "All" && u.status !== statusFilter) return false;
       if (!q) return true;
       return (u.name || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q);
     });
-  }, [users, search, roleFilter, statusFilter]);
+  }, [users, search, roleFilter]);
+
+  const activeCount = matching.filter((u) => u.status === "Active").length;
+  const inactiveCount = matching.length - activeCount;
+
+  const visible = useMemo(() => {
+    if (tab === "Active") return matching.filter((u) => u.status === "Active");
+    return matching.filter((u) => {
+      if (u.status === "Active") return false;
+      // "Archived" = archived by the system after a long idle time; "Deactivated" = turned off by an administrator
+      if (inactiveKind === "Archived") return Boolean(u.archivedat);
+      if (inactiveKind === "Deactivated") return !u.archivedat;
+      return true;
+    });
+  }, [matching, tab, inactiveKind]);
+
+  const filtering = search.trim() !== "" || roleFilter !== "All" || (tab === "Inactive" && inactiveKind !== "All");
 
   async function handleUnlock(u) {
     setRowError("");
@@ -114,6 +133,22 @@ export function UserManagementPage() {
 
       {usage && <RoleLimitsCard usage={usage} onSaved={setUsage} />}
 
+      <div className="users-tabs" role="tablist" aria-label={t("users.tabs_aria")}>
+        {[["Active", "users.tab_active", activeCount], ["Inactive", "users.tab_inactive", inactiveCount]].map(([value, labelKey, count]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={tab === value}
+            className={"users-tab" + (tab === value ? " users-tab-active" : "")}
+            onClick={() => setTab(value)}
+          >
+            {t(labelKey)}
+            <span className="users-tab-count">{count}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="users-toolbar">
         <input
           type="search"
@@ -127,11 +162,13 @@ export function UserManagementPage() {
           <option value="All">{t("users.all_roles")}</option>
           {VALID_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
-        <select className="users-filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label={t("projects.filter_status")}>
-          <option value="All">{t("users.all_statuses")}</option>
-          <option value="Active">{tv("status", "Active")}</option>
-          <option value="Inactive">{tv("status", "Inactive")}</option>
-        </select>
+        {tab === "Inactive" && (
+          <select className="users-filter" value={inactiveKind} onChange={(e) => setInactiveKind(e.target.value)} aria-label={t("users.inactive_kind")}>
+            <option value="All">{t("users.all_inactive")}</option>
+            <option value="Deactivated">{t("users.filter_deactivated")}</option>
+            <option value="Archived">{t("users.filter_archived")}</option>
+          </select>
+        )}
       </div>
 
       {listError && <Banner tone="error" title={listError} />}
@@ -142,9 +179,13 @@ export function UserManagementPage() {
         <Card className="users-table-card">
           {visible.length === 0 ? (
             <div className="users-empty">
-              <Banner tone="empty" title={users.length === 0 ? t("users.none") : t("users.no_match")}>
-                {users.length === 0 ? t("users.add_first") : t("users.try_filter")}
-              </Banner>
+              {users.length === 0 ? (
+                <Banner tone="empty" title={t("users.none")}>{t("users.add_first")}</Banner>
+              ) : !filtering && tab === "Inactive" ? (
+                <Banner tone="empty" title={t("users.inactive_none")}>{t("users.inactive_none_help")}</Banner>
+              ) : (
+                <Banner tone="empty" title={t("users.no_match")}>{t("users.try_filter")}</Banner>
+              )}
             </div>
           ) : (
             <div className="table-scroll">
@@ -155,6 +196,7 @@ export function UserManagementPage() {
                     <th>{t("users.email")}</th>
                     <th>{t("settings.role")}</th>
                     <th>{t("dashboard.status")}</th>
+                    <th>{t("users.last_active")}</th>
                     <th>{t("users.lockout")}</th>
                     <th aria-label={t("tamper.actions")} />
                   </tr>
@@ -168,7 +210,18 @@ export function UserManagementPage() {
                         <td>{u.name}{isSelf && <span className="users-you">{t("users.you")}</span>}</td>
                         <td>{u.email}</td>
                         <td data-label={t("settings.role")}>{u.role}</td>
-                        <td><Badge status={u.status} /></td>
+                        <td>
+                          {u.status === "Inactive" && u.archivedat ? (
+                            <span title={t("users.archived_title", { reason: u.archivereason || "" })}>
+                              <Badge status="Inactive">{t("users.auto_archived")}</Badge>
+                            </span>
+                          ) : (
+                            <Badge status={u.status} />
+                          )}
+                        </td>
+                        <td data-label={t("users.last_active")}>
+                          {u.lastseenat ? formatDate(u.lastseenat, { dateStyle: "medium" }) : <span className="users-not-locked">—</span>}
+                        </td>
                         <td data-label={t("users.lockout")}>
                           {isLocked ? (
                             <span className="users-locked">{t("users.locked_until", { time: formatDate(u.lockoutuntil, DATETIME_OPTIONS) })}</span>

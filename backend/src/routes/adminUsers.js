@@ -13,8 +13,22 @@ const { LIMITS, InputError, text } = require("../lib/inputRules");
 const {
   loadRoleUsage, validateRoleLimits, saveRoleLimits, roleFull, lockRole, LimitInputError,
 } = require("../lib/roleLimits");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit } = require("../lib/audit");
+
+/** Audit rows for an account change: one for the role, one for the status, whichever changed. */
+async function auditAccountChange(client, actor, before, after) {
+  const base = { actor, entityType: "User", entityId: before.userid, details: { name: before.name, email: before.email } };
+  if (after.role !== before.role) {
+    await recordAudit(client, { ...base, action: "user_role_changed", field: "role", oldValue: before.role, newValue: after.role });
+  }
+  if (after.status !== before.status) {
+    await recordAudit(client, { ...base, action: "user_status_changed", field: "status", oldValue: before.status, newValue: after.status });
+  }
+}
 // Only Gmail addresses are accepted here: 6 to 30 letters, digits or dots before @gmail.com.
 const GMAIL_RE = /^[a-z0-9.]{6,30}@gmail\.com$/;
+const EMAIL_TAKEN_MESSAGE = "An account with this email already exists.";
 
 const router = express.Router();
 router.use(requireAuth, requireRole("System Administrator"));
@@ -65,9 +79,9 @@ router.post("/", async (req, res) => {
 
   let authUserId;
   try {
-    const dup = await query("SELECT 1 FROM Users WHERE email = $1", [email]);
+    const dup = await query("SELECT 1 FROM Users WHERE LOWER(email) = $1", [email]);
     if (dup.rowCount > 0) {
-      return res.status(400).json({ error: "That email already has an account" });
+      return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE, field: "email" });
     }
 
     // Refuse before sending an invitation when the role is already full.
@@ -101,14 +115,23 @@ router.post("/", async (req, res) => {
          RETURNING userID, name, email, role, status`,
         [name, email, authUserId, role]
       );
-      return result.rows[0];
+      const account = result.rows[0];
+      await recordAudit(client, {
+        actor: req.user, action: "user_created", entityType: "User", entityId: account.userid,
+        field: "role", newValue: role, details: { name, email },
+      });
+      return account;
     });
     res.status(201).json(created);
   } catch (err) {
     if (authUserId) await supabaseAdmin.auth.admin.deleteUser(authUserId);
     if (err.roleFull) return res.status(409).json(err.roleFull);
+    // Two admins adding the same email at the same moment: the unique index decides (users_email_lower_uq).
+    if (err.code === "23505" && /email/i.test(err.constraint || "")) {
+      return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE, field: "email" });
+    }
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -147,7 +170,7 @@ router.patch("/limits", async (req, res) => {
 // LIST
 router.get("/", async (req, res) => {
   const result = await query(
-    `SELECT userID, name, email, role, status, lockoutUntil, createdAt
+    `SELECT userID, name, email, role, status, lockoutUntil, createdAt, lastSeenAt, archivedAt, archiveReason
      FROM Users ORDER BY createdAt DESC`
   );
   res.json(result.rows);
@@ -181,6 +204,10 @@ router.patch("/:id", async (req, res) => {
     const save = (run) => run(
       `UPDATE Users
           SET role = COALESCE($1, role), status = COALESCE($2, status),
+              -- coming back from an archive restarts the inactivity clock and clears the archive stamp
+              lastSeenAt = CASE WHEN $2::text = 'Active' AND status <> 'Active' THEN NOW() ELSE lastSeenAt END,
+              archivedAt = CASE WHEN $2::text = 'Active' THEN NULL ELSE archivedAt END,
+              archiveReason = CASE WHEN $2::text = 'Active' THEN NULL ELSE archiveReason END,
               name = CASE WHEN username IS NULL THEN name ELSE username || '.' || $4 END
         WHERE userID = $3
        RETURNING userID, name, email, role, status`,
@@ -191,11 +218,11 @@ router.patch("/:id", async (req, res) => {
     // inactive account comes back. Nothing here ever removes an existing account.
     const reactivating = status === "Active" && user.status !== "Active";
     const takesAPlace = (user.status === "Active" && roleChanges) || reactivating;
-    let result;
-    if (takesAPlace) {
-      const targetRole = role || user.role;
-      result = await withTransaction(async (client) => {
-        const run = (sql, params) => client.query(sql, params);
+    // The change and its audit row are saved in one transaction.
+    const result = await withTransaction(async (client) => {
+      const run = (sql, params) => client.query(sql, params);
+      if (takesAPlace) {
+        const targetRole = role || user.role;
         await lockRole(client, targetRole);
         const full = await roleFull(run, targetRole, user.userid);
         if (full) {
@@ -203,16 +230,16 @@ router.patch("/:id", async (req, res) => {
           err.roleFull = full;
           throw err;
         }
-        return save(run);
-      });
-    } else {
-      result = await save(query);
-    }
+      }
+      const saved = await save(run);
+      await auditAccountChange(client, req.user, user, saved.rows[0]);
+      return saved;
+    });
     res.json(result.rows[0]);
   } catch (err) {
     if (err.roleFull) return res.status(409).json(err.roleFull);
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -228,15 +255,19 @@ router.post("/:id/deactivate", async (req, res) => {
       const conflict = await openWorkConflict(user);
       if (conflict) return res.status(409).json(conflict);
     }
-    const result = await query(
-      `UPDATE Users SET status = 'Inactive' WHERE userID = $1
-       RETURNING userID, status`,
-      [req.params.id]
-    );
+    const result = await withTransaction(async (client) => {
+      const saved = await client.query(
+        `UPDATE Users SET status = 'Inactive' WHERE userID = $1
+         RETURNING userID, status`,
+        [req.params.id]
+      );
+      await auditAccountChange(client, req.user, user, { role: user.role, status: saved.rows[0].status });
+      return saved;
+    });
     res.json(result.rows[0]);
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 
@@ -299,7 +330,7 @@ router.post("/:id/send-password-email", async (req, res) => {
     res.json({ userID: user.userid, status: "password_email_sent", channel });
   } catch (err) {
     console.error("Request failed:", err);
-    res.status(500).json({ error: "Something went wrong. Please try again." });
+    res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 });
 

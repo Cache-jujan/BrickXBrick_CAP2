@@ -21,7 +21,8 @@ stub("../src/lib/db", {
     if (text.startsWith("select") && text.includes("where supabaseuserid")) {
       return { rowCount: 1, rows: [{ userid: "u1", name: "T", username: "t", email: "t@gmail.com", role: "Purchaser", status: "Active", lockoutuntil: null, avatarurl: null }] };
     }
-    if (text.startsWith("update")) state.updates.push({ text, params });
+    // the "last seen" stamp that requireAuth writes is not what these tests count
+    if (text.startsWith("update") && !text.includes("lastseenat = now()")) state.updates.push({ text, params });
     return { rowCount: 1, rows: [] };
   },
 });
@@ -36,8 +37,7 @@ stub("../src/lib/r2", {
 
 const meRouter = require("../src/routes/me");
 
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(100)]);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100)]);
+const { JPEG, PNG } = require("./helpers/realFiles");
 
 async function call(method, path, body) {
   const app = express();

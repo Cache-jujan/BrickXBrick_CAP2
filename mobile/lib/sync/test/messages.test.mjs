@@ -130,3 +130,19 @@ test("plainError: connection problems become one plain sentence, real messages s
   assert.equal(plainError(new Error("Ticket not found"), "x"), "Ticket not found");
   assert.equal(plainError(undefined, "Fallback"), "Fallback");
 });
+
+// C5: a server-side failure is one plain sentence, never "Failed to load X (500)" or "Internal server error"
+test("a server fault becomes the shared plain message on actions and loads", () => {
+  const plain = "Something went wrong on our side. Please try again. If it keeps happening, tell your System Administrator.";
+  for (const raw of ["Failed to load projects (500)", "Failed to create ticket (502)", "Internal server error", "Something went wrong. Please try again."]) {
+    assert.equal(plainError(new Error(raw), "fallback"), plain, raw);
+    assert.equal(describeLoadError(new Error(raw), true), plain, raw);
+  }
+  // translated when the screen passes t
+  assert.equal(plainError(new Error("Failed to load projects (500)"), "fallback", (k) => `[${k}]`), "[errors.server_generic]");
+});
+
+test("a mistake the person can fix keeps the server's own message, 4xx included", () => {
+  assert.equal(plainError(new Error("Project name is required"), "fallback"), "Project name is required");
+  assert.equal(plainError(new Error("Failed to submit expense (400)"), "fallback"), "Failed to submit expense (400)");
+});

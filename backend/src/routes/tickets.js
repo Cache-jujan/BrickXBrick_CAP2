@@ -11,7 +11,7 @@ const { assertProjectNotTerminated } = require("../lib/projectHold");
 const { VALID_TICKET_TYPES } = require("../lib/ticketRouting");
 const { parseNeededBy } = require("../lib/neededBy");
 const { uploadBuffer, keyFromPublicUrl } = require("../lib/r2");
-const { hasValidMagicBytes } = require("../lib/photoValidation");
+const { inspectUpload } = require("../lib/fileSafety");
 const { LIMITS, text, amount, quantity: cleanQuantity, uuid, collect } = require("../lib/inputRules");
 
 const router = express.Router();
@@ -553,8 +553,9 @@ router.post("/photo", requireRole("Site Manager"), receivePhoto, async (req, res
         const file = req.file;
         if (!file) throw badRequest("photo is required");
         if (!ALLOWED_PHOTO_TYPES.includes(file.mimetype)) throw badRequest("photo must be JPEG or PNG");
-        if (!hasValidMagicBytes(file.buffer, file.mimetype)) throw badRequest("photo content does not match a valid JPEG or PNG file");
-        const photoUrl = await uploadBuffer(file.buffer, { contentType: file.mimetype, keyPrefix: "ticket-photos" });
+        // The bytes decide what the file is; what is stored is the cleaned copy (nothing hidden behind the picture).
+        const safe = await inspectUpload(file.buffer, file.mimetype, ALLOWED_PHOTO_TYPES);
+        const photoUrl = await uploadBuffer(safe.buffer, { contentType: safe.mimetype, keyPrefix: "ticket-photos" });
         res.status(201).json({ photoUrl });
     } catch (err) {
         next(err);
@@ -1077,7 +1078,7 @@ router.patch("/:id/reject", requireRole("Project Manager", "Purchaser", "Site Ma
         refuseBudgetAdjustment(ticket);
         await assertProjectNotTerminated(query, { projectId: ticket.projectid });
 
-        const reasonText = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+        const reasonText = text(req.body.reason, { field: "reason", label: "The reason", max: LIMITS.reason, multiline: true }) || "";
 
         if (req.user.role === "Project Manager") {
             if (ticket.projectmanagerid !== req.user.id) {

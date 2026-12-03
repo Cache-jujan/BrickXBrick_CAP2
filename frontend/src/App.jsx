@@ -16,6 +16,7 @@ import { ContractPage } from "./pages/Projects/ContractPage";
 import { ExpensesPage } from "./pages/Expenses/ExpensesPage";
 import { UserManagementPage } from "./pages/Admin/UserManagementPage";
 import { VendorMasterListPage } from "./pages/Admin/VendorMasterListPage";
+import { ActivityLogPage } from "./pages/Admin/ActivityLogPage";
 import { NotAuthorizedPage } from "./pages/NotAuthorizedPage";
 import { TamperAlertsPage } from "./pages/Blockchain/TamperAlertsPage";
 import { ReportsPage } from "./pages/Reports/ReportsPage";
@@ -141,6 +142,15 @@ export default function App() {
               element={
                 <RoleRoute allow={["General Manager"]}>
                   <EditProjectPage />
+                </RoleRoute>
+              }
+            />
+            {/* C6: who changed what, across every project. GM only; the trail is read only. */}
+            <Route
+              path="/audit"
+              element={
+                <RoleRoute allow={["General Manager"]}>
+                  <ActivityLogPage />
                 </RoleRoute>
               }
             />

@@ -42,6 +42,9 @@ const { findOpenItems, notifyProjectCompleted } = require("../lib/projectComplet
 const { notifyRemovedManager } = require("../lib/managerChangeNotice");
 const { closeOpenTicketsForProject } = require("../lib/projectClosure");
 const { LIMITS, InputError, text, amount } = require("../lib/inputRules");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit, recordAudits } = require("../lib/audit");
+const { projectChangeEvents, statusChangeEvent, managerChangeEvent } = require("../lib/projectAudit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -68,7 +71,7 @@ function sendError(res, err) {
   if (!err.status) {
     if (PG_INPUT_ERROR_CODES.has(err.code)) return res.status(400).json({ error: "Invalid input value" });
     console.error("Unhandled projects error:", err);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
   res.status(err.status).json({ error: err.message, ...(err.details || {}) });
 }
@@ -82,6 +85,16 @@ function trimOrNull(value) {
   if (value === undefined || value === null) return null;
   const s = String(value).trim();
   return s.length ? s : null;
+}
+
+// Description, province and site address go through the shared input rules: text only, control
+// characters removed, and the same lengths as the database columns (a clear 400 naming the field).
+function cleanProjectText(body) {
+  return {
+    description: text(body.description, { field: "description", label: "Description", max: LIMITS.description, multiline: true }),
+    province: text(body.province, { field: "province", label: "Province", max: LIMITS.province }),
+    siteAddress: text(body.siteAddress, { field: "siteAddress", label: "Site address", max: LIMITS.siteAddress }),
+  };
 }
 
 // Two people saving the same name at the same moment would both pass the check below.
@@ -200,9 +213,7 @@ async function getProjectRow(target, projectId, { lock = false } = {}) {
 router.post("/", requireRole("General Manager"), async (req, res) => {
   try {
     const fields = validateProjectBody(req.body);
-    const description = trimOrNull(req.body.description);
-    const province = trimOrNull(req.body.province);
-    const siteAddress = trimOrNull(req.body.siteAddress);
+    const { description, province, siteAddress } = cleanProjectText(req.body);
     const { projectManagerId } = req.body;
     const siteManagerId = req.body.siteManagerId || null;
 
@@ -449,11 +460,10 @@ router.patch("/:id", requireRole("General Manager"), async (req, res) => {
         await assertUniqueName(client, fields.name, existing.projectid);
       }
 
-      const description =
-        req.body.description !== undefined ? trimOrNull(req.body.description) : existing.description;
-      const province = req.body.province !== undefined ? trimOrNull(req.body.province) : existing.province;
-      const siteAddress =
-        req.body.siteAddress !== undefined ? trimOrNull(req.body.siteAddress) : existing.siteaddress;
+      const typed = cleanProjectText(req.body);
+      const description = req.body.description !== undefined ? typed.description : existing.description;
+      const province = req.body.province !== undefined ? typed.province : existing.province;
+      const siteAddress = req.body.siteAddress !== undefined ? typed.siteAddress : existing.siteaddress;
 
       let projectManagerId = existing.projectmanagerid;
       const pmChanged =
@@ -494,6 +504,23 @@ router.patch("/:id", requireRole("General Manager"), async (req, res) => {
         ]
       );
       const row = result.rows[0];
+
+      // Audit trail: every detail that changed keeps the value before, the value after and who changed it.
+      const names = {};
+      const involved = [existing.projectmanagerid, pmChanged ? projectManagerId : null].filter(Boolean);
+      if (involved.length) {
+        const found = await client.query("SELECT userid, name FROM users WHERE userid = ANY($1::uuid[])", [involved]);
+        for (const u of found.rows) names[u.userid] = u.name;
+      }
+      await recordAudits(
+        client,
+        projectChangeEvents({
+          existing,
+          next: { ...fields, description, province, siteAddress, projectManagerId },
+          actor: req.user,
+          names,
+        })
+      );
 
       if (pmChanged) {
         await notifyProject(client, {
@@ -567,6 +594,7 @@ router.patch("/:id/activate", requireRole("General Manager"), async (req, res) =
         [existing.projectid]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({ existing, to: "Active", actor: req.user }));
 
       const recipients = new Set([row.projectmanagerid, row.sitemanagerid]);
       const purchasers = await client.query(
@@ -619,6 +647,10 @@ router.patch("/:id/cancel", requireRole("General Manager"), async (req, res) => 
           [existing.projectid, reason, req.user.id]
         );
       }
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Cancelled", actor: req.user, reason,
+        details: { terminated: Boolean(existing.activatedat) },
+      }));
       // Open requests nobody bought anything for are closed with the project.
       await closeOpenTicketsForProject(client, existing.projectid, req.user.id);
       // Tell the people on the project. "Terminated" once it had been activated,
@@ -659,11 +691,10 @@ const SUSPENSION_REASON_MAX = 500;
 // budget stay as they are, so resuming picks up where work stopped.
 router.patch("/:id/suspend", requireRole("General Manager"), async (req, res) => {
   try {
-    const reason = trimOrNull(typeof req.body?.reason === "string" ? req.body.reason : null);
+    const reason = text(req.body?.reason, {
+      field: "reason", label: "The reason", max: SUSPENSION_REASON_MAX, multiline: true,
+    });
     if (!reason) throw httpError(400, "A reason is required to suspend a project");
-    if (reason.length > SUSPENSION_REASON_MAX) {
-      throw httpError(400, `The reason must be ${SUSPENSION_REASON_MAX} characters or fewer`);
-    }
     const expected = req.body?.expectedResumeDate || null;
     if (expected !== null) {
       if (!isIsoDate(expected)) throw httpError(400, "expectedResumeDate must be a valid date (YYYY-MM-DD)");
@@ -682,6 +713,9 @@ router.patch("/:id/suspend", requireRole("General Manager"), async (req, res) =>
         [existing.projectid, reason, expected]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Suspended", actor: req.user, reason, details: { expectedResumeDate: expected || null },
+      }));
       await client.query(
         `INSERT INTO project_status_log (projectId, fromStatus, toStatus, reason, expectedResumeDate, changedBy)
          VALUES ($1, 'Active', 'Suspended', $2, $3, $4)`,
@@ -721,6 +755,7 @@ router.patch("/:id/resume", requireRole("General Manager"), async (req, res) => 
         [existing.projectid]
       );
       const row = result.rows[0];
+      await recordAudit(client, statusChangeEvent({ existing, to: "Active", actor: req.user }));
       await client.query(
         `INSERT INTO project_status_log (projectId, fromStatus, toStatus, changedBy)
          VALUES ($1, 'Suspended', 'Active', $2)`,
@@ -795,6 +830,9 @@ router.patch("/:id/complete", requireRole("General Manager"), async (req, res) =
           WHERE projectid = $1 RETURNING ${PROJECT_COLUMNS}`,
         [existing.projectid, completionDate]
       );
+      await recordAudit(client, statusChangeEvent({
+        existing, to: "Completed", actor: req.user, details: { completionDate: String(completionDate) },
+      }));
       return result.rows[0];
     });
     await notifyProjectCompleted(query, project, completionDate);
@@ -859,6 +897,15 @@ router.patch("/:id/site-manager", requireRole("General Manager", "Project Manage
         [siteManagerId, req.params.id]
       );
       const row = updateResult.rows[0];
+      if ((row.sitemanagerid || null) !== (project.sitemanagerid || null)) {
+        const ids = [project.sitemanagerid, row.sitemanagerid].filter(Boolean);
+        const names = {};
+        const found = await client.query("SELECT userid, name FROM users WHERE userid = ANY($1::uuid[])", [ids]);
+        for (const u of found.rows) names[u.userid] = u.name;
+        await recordAudit(client, managerChangeEvent({
+          project, role: "Site Manager", oldId: project.sitemanagerid, newId: row.sitemanagerid, actor: req.user, names,
+        }));
+      }
 
       if (changed) {
         await notifyProject(client, {

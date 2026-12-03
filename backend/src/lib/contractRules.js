@@ -149,7 +149,7 @@ function validatePaymentBody(body, today = manilaToday()) {
     },
     () => amount(b.amount, { field: "amount", label: "Amount" }),
     () => pastDate(b.receivedOn, { field: "receivedOn", label: "Date received", today }),
-    () => text(b.referenceNo, { field: "referenceNo", label: "Reference (OR or bank)", max: 100 }),
+    () => text(b.referenceNo, { field: "referenceNo", label: "Reference (OR or bank)", min: 2, max: 100, required: true }),
     () => percent(b.workDonePercent, { field: "workDonePercent", label: "Work done %", required: false }),
     () => text(b.note, { field: "note", label: "Note", max: LIMITS.reason, multiline: true }),
   ]);

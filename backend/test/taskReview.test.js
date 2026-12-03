@@ -15,6 +15,7 @@ function makeWorld({ flagsSoFar = 0, escalated = false, projectStatus = "Active"
     task: { taskid: "task-1", reviewescalatedat: escalated ? new Date() : null, status: "Pending" },
     logs: [],
     notifications: [],
+    audit: [],
     recalcs: 0,
   };
   for (let i = 0; i < flagsSoFar; i += 1) {
@@ -61,6 +62,11 @@ function makeWorld({ flagsSoFar = 0, escalated = false, projectStatus = "Active"
       if (q.startsWith("select * from tasks")) return { rowCount: 1, rows: [{ ...world.task }] };
       if (q.startsWith("select userid from users where role = 'general manager'")) {
         return { rowCount: 2, rows: [{ userid: GM.id }, { userid: "gm-2" }] };
+      }
+      if (q.startsWith("insert into audit_events")) {
+        const [actorId, actorRole, action, entityType, entityId, projectId, field, oldValue, newValue, reason, details] = params;
+        world.audit.push({ actorId, actorRole, action, entityType, entityId, projectId, field, oldValue, newValue, reason, details: details && JSON.parse(details) });
+        return { rowCount: 1, rows: [{ eventid: "evt" }] };
       }
       if (q.startsWith("insert into notifications")) {
         const [recipient, type, , , message] = params;
@@ -188,4 +194,34 @@ test("bulk needs a PM, 1 to 50 ids", async () => {
   await assert.rejects(() => bulkAcknowledge(runIn(world), { logIds: undefined, actor: PM }, world.deps), (err) => err.status === 400);
   const tooMany = Array.from({ length: 51 }, (_, i) => uuid(i + 100));
   await assert.rejects(() => bulkAcknowledge(runIn(world), { logIds: tooMany, actor: PM }, world.deps), (err) => err.status === 400);
+});
+
+
+// C6: every review decision leaves an audit row, written with the decision
+
+test("an acknowledge and a flag each write an audit row with who, what and why", async () => {
+  const world = makeWorld({ pendingIds: [uuid(1), uuid(2)] });
+  await review(world, { logId: uuid(1), decision: "Acknowledge", actor: PM });
+  await flag(world, uuid(2), PM, "Photo is blurry");
+  assert.deepEqual(
+    world.audit.map((a) => [a.action, a.field, a.oldValue, a.newValue, a.reason]),
+    [
+      ["task_progress_acknowledged", "reviewStatus", "Pending Review", "Acknowledged", null],
+      ["task_progress_flagged", "reviewStatus", "Pending Review", "Flagged", "Photo is blurry"],
+    ]
+  );
+  assert.equal(world.audit[0].entityType, "Task");
+  assert.equal(world.audit[1].actorRole, "Project Manager");
+  assert.equal(world.audit[1].details.taskName, "Pour slab");
+  assert.equal(world.audit[1].projectId, null, "fixture ids are not UUIDs, so they are dropped, never stored half-valid");
+});
+
+test("the 3rd flag's audit row says the task was escalated, and a refused review writes none", async () => {
+  const world = makeWorld({ flagsSoFar: MAX_FLAGS - 1 });
+  await flag(world, uuid(1));
+  assert.equal(world.audit.at(-1).details.escalated, true);
+
+  const blocked = makeWorld({ flagsSoFar: 3, escalated: true });
+  await assert.rejects(() => flag(blocked, uuid(1)));
+  assert.equal(blocked.audit.length, 0);
 });

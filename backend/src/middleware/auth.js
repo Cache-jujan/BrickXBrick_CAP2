@@ -1,5 +1,6 @@
 const { createRemoteJWKSet, jwtVerify } = require("jose");
 const { query } = require("../lib/db");
+const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
 
 if (!process.env.SUPABASE_JWKS_URL) {
   // Fail loudly at boot rather than crashing cryptically on the first request.
@@ -21,6 +22,21 @@ const JWKS = createRemoteJWKSet(new URL(process.env.SUPABASE_JWKS_URL), {
 const EXPECTED_ISSUER =
   `${process.env.SUPABASE_URL.trim( ).replace(/\/+$/, "")}/auth/v1`;
 const EXPECTED_AUDIENCE = "authenticated";
+
+// C7: remember when someone last used the system, so accounts nobody uses can be archived.
+// One small write per person every few minutes (not one per request), and never on the
+// request's critical path: a failure here must not stop anyone from working.
+const SEEN_EVERY_MS = 10 * 60 * 1000;
+const lastTouched = new Map(); // userId -> ms of the last write from this server
+function touchLastSeen(userId) {
+  const now = Date.now();
+  if (now - (lastTouched.get(userId) || 0) < SEEN_EVERY_MS) return;
+  lastTouched.set(userId, now);
+  Promise.resolve().then(() => query("UPDATE users SET lastSeenAt = NOW() WHERE userid = $1", [userId])).catch((err) => {
+    lastTouched.delete(userId); // try again on the next request
+    console.error("lastSeenAt update failed:", err.message);
+  });
+}
 
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
@@ -54,7 +70,7 @@ async function requireAuth(req, res, next) {
     dbUser = result.rows[0];
   } catch (err) {
     console.error("DB error in requireAuth:", err.message);
-    return res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: GENERIC_ERROR_MESSAGE });
   }
 
   if (dbUser.status !== "Active") {
@@ -71,6 +87,8 @@ async function requireAuth(req, res, next) {
       lockoutUntil: dbUser.lockoutuntil,
     });
   }
+
+  touchLastSeen(dbUser.userid);
 
   req.user = {
     id: dbUser.userid,
