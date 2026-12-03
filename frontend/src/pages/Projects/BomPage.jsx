@@ -354,7 +354,7 @@ export function BomPage() {
       const resp = await approveBom(id, confirmChecked, {
         clientAgreedOn: agreement.clientAgreedOn,
         clientAgreedBy: agreement.clientAgreedBy.trim(),
-        agreementRef: agreement.agreementRef.trim() || undefined,
+        agreementRef: agreement.agreementRef.trim(),
       });
       applyResponse(resp);
       setProject((p) => ({ ...p, budget: resp.projectBudget, bomstatus: "Approved" }));
@@ -868,6 +868,7 @@ export function BomPage() {
                   />
                   <Field
                     label={t("bom.ref_label")}
+                    required
                     placeholder={t("bom.ref_ph")}
                     maxLength={100}
                     value={agreement.agreementRef}

@@ -399,10 +399,16 @@ function validateClientAgreement(body, today = manilaToday()) {
   } else if (by.length > 150) {
     errors.push({ field: "clientAgreedBy", message: "The name is too long (150 characters max)" });
   }
-  if (refRaw.length > 100) {
+  // Required: every approval is traceable to the signed contract or agreement.
+  const ref = refRaw.replace(/\s+/g, " ");
+  if (!ref) {
+    errors.push({ field: "agreementRef", message: "Enter the agreement or contract reference number" });
+  } else if (ref.length < 2) {
+    errors.push({ field: "agreementRef", message: "The reference number must be at least 2 characters" });
+  } else if (ref.length > 100) {
     errors.push({ field: "agreementRef", message: "The reference is too long (100 characters max)" });
   }
-  return { errors, value: { clientAgreedOn: on, clientAgreedBy: by, agreementRef: refRaw || null } };
+  return { errors, value: { clientAgreedOn: on, clientAgreedBy: by, agreementRef: ref || null } };
 }
 
 /** What must be true before the GM can approve. Returns a list of problems. */

@@ -16,14 +16,24 @@ const TODAY = "2026-10-16";
 const ok = { clientAgreedOn: "2026-10-03", clientAgreedBy: "Maria Santos", agreementRef: "Contract #2026-014" };
 
 test("a complete agreement is accepted and tidied", () => {
-  const r = validateClientAgreement({ ...ok, clientAgreedBy: "  Maria   Santos ", agreementRef: "  " }, TODAY);
+  const r = validateClientAgreement({ ...ok, clientAgreedBy: "  Maria   Santos ", agreementRef: "  Contract   #2026-014 " }, TODAY);
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.value, { clientAgreedOn: "2026-10-03", clientAgreedBy: "Maria Santos", agreementRef: null });
+  assert.deepEqual(r.value, { clientAgreedOn: "2026-10-03", clientAgreedBy: "Maria Santos", agreementRef: "Contract #2026-014" });
 });
 
-test("the date and the name are required", () => {
+test("the date, the name and the reference number are required", () => {
   const r = validateClientAgreement({}, TODAY);
-  assert.deepEqual(r.errors.map((e) => e.field), ["clientAgreedOn", "clientAgreedBy"]);
+  assert.deepEqual(r.errors.map((e) => e.field), ["clientAgreedOn", "clientAgreedBy", "agreementRef"]);
+});
+
+test("a blank, spaces-only or one-character reference is refused with the field named", () => {
+  for (const agreementRef of [undefined, null, "", "     ", "A"]) {
+    const r = validateClientAgreement({ ...ok, agreementRef }, TODAY);
+    assert.equal(r.errors.length, 1, `ref ${JSON.stringify(agreementRef)}`);
+    assert.equal(r.errors[0].field, "agreementRef");
+  }
+  assert.match(validateClientAgreement({ ...ok, agreementRef: "" }, TODAY).errors[0].message, /reference number/);
+  assert.deepEqual(validateClientAgreement({ ...ok, agreementRef: "A1" }, TODAY).errors, []);
 });
 
 test("a future date, an impossible date and a one-letter name are refused", () => {
@@ -90,6 +100,15 @@ test("approving without the agreement details is refused with the field named", 
   const res = await approve({ confirmWarnings: true });
   assert.equal(res.status, 400);
   assert.equal(res.body.errors[0].field, "clientAgreedOn");
+  assert.equal(touched.length, 0, "nothing was read or written");
+});
+
+test("approving without a reference number returns 400 for agreementRef and touches nothing", async () => {
+  touched.length = 0;
+  const { agreementRef: _omit, ...withoutRef } = ok;
+  const res = await approve({ ...withoutRef, confirmWarnings: true });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.errors[0].field, "agreementRef");
   assert.equal(touched.length, 0, "nothing was read or written");
 });
 
