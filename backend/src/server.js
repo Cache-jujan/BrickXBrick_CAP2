@@ -10,6 +10,7 @@ const { requireAuth } = require("./middleware/auth");
 const { signResponseUrls, storedUrlsFromRequest } = require("./middleware/r2Urls");
 const { query, withTransaction, pool } = require("./lib/db");
 const { sweepScheduleVariance } = require("./lib/milestoneProgress");
+const { runAccountArchive } = require("./lib/accountArchive");
 
 const adminUsers = require("./routes/adminUsers");
 const adminVendors = require("./routes/adminVendors");
@@ -248,6 +249,27 @@ async function runScheduleVarianceSweep() {
     }
 }
 timers.push(setInterval(runScheduleVarianceSweep, 120_000)); // every 2 minutes
+
+// C7: archive accounts nobody has used for a long time (lib/accountArchive.js). Every 6 hours, plus
+// once shortly after start-up because a server that is stopped overnight may never reach a 6-hour tick.
+// The pass takes a database lock, so two servers never archive the same person twice.
+let archiveRunning = false;
+async function runInactiveArchive() {
+    if (archiveRunning) return;
+    archiveRunning = true;
+    try {
+        const out = await runAccountArchive();
+        if (out.archived.length || out.skippedOpenWork) {
+            console.log(`Account archive: ${out.archived.length} archived, ${out.skippedOpenWork} kept (open work)`);
+        }
+    } catch (e) {
+        console.error("Account archive pass failed:", e.message);
+    } finally {
+        archiveRunning = false;
+    }
+}
+timers.push(setInterval(runInactiveArchive, 6 * 60 * 60 * 1000));
+timers.push(setTimeout(runInactiveArchive, 2 * 60 * 1000));
 
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Backend listening on port ${PORT}`);

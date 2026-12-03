@@ -21,7 +21,8 @@ stub("../src/lib/db", {
     if (text.startsWith("select") && text.includes("where supabaseuserid")) {
       return { rowCount: 1, rows: [{ userid: "u1", name: "T", username: "t", email: "t@gmail.com", role: "Purchaser", status: "Active", lockoutuntil: null, avatarurl: null }] };
     }
-    if (text.startsWith("update")) state.updates.push({ text, params });
+    // the "last seen" stamp that requireAuth writes is not what these tests count
+    if (text.startsWith("update") && !text.includes("lastseenat = now()")) state.updates.push({ text, params });
     return { rowCount: 1, rows: [] };
   },
 });

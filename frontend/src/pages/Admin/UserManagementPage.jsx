@@ -72,7 +72,10 @@ export function UserManagementPage() {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       if (roleFilter !== "All" && u.role !== roleFilter) return false;
-      if (statusFilter !== "All" && u.status !== statusFilter) return false;
+      // "Inactive" = turned off by an administrator; "Archived" = archived by the system after a long idle time
+      if (statusFilter === "Archived" ? !(u.status === "Inactive" && u.archivedat)
+        : statusFilter === "Inactive" ? !(u.status === "Inactive" && !u.archivedat)
+        : statusFilter !== "All" && u.status !== statusFilter) return false;
       if (!q) return true;
       return (u.name || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q);
     });
@@ -131,6 +134,7 @@ export function UserManagementPage() {
           <option value="All">{t("users.all_statuses")}</option>
           <option value="Active">{tv("status", "Active")}</option>
           <option value="Inactive">{tv("status", "Inactive")}</option>
+          <option value="Archived">{t("users.filter_archived")}</option>
         </select>
       </div>
 
@@ -155,6 +159,7 @@ export function UserManagementPage() {
                     <th>{t("users.email")}</th>
                     <th>{t("settings.role")}</th>
                     <th>{t("dashboard.status")}</th>
+                    <th>{t("users.last_active")}</th>
                     <th>{t("users.lockout")}</th>
                     <th aria-label={t("tamper.actions")} />
                   </tr>
@@ -168,7 +173,18 @@ export function UserManagementPage() {
                         <td>{u.name}{isSelf && <span className="users-you">{t("users.you")}</span>}</td>
                         <td>{u.email}</td>
                         <td data-label={t("settings.role")}>{u.role}</td>
-                        <td><Badge status={u.status} /></td>
+                        <td>
+                          {u.status === "Inactive" && u.archivedat ? (
+                            <span title={t("users.archived_title", { reason: u.archivereason || "" })}>
+                              <Badge status="Inactive">{t("users.auto_archived")}</Badge>
+                            </span>
+                          ) : (
+                            <Badge status={u.status} />
+                          )}
+                        </td>
+                        <td data-label={t("users.last_active")}>
+                          {u.lastseenat ? formatDate(u.lastseenat, { dateStyle: "medium" }) : <span className="users-not-locked">—</span>}
+                        </td>
                         <td data-label={t("users.lockout")}>
                           {isLocked ? (
                             <span className="users-locked">{t("users.locked_until", { time: formatDate(u.lockoutuntil, DATETIME_OPTIONS) })}</span>

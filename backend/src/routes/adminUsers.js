@@ -170,7 +170,7 @@ router.patch("/limits", async (req, res) => {
 // LIST
 router.get("/", async (req, res) => {
   const result = await query(
-    `SELECT userID, name, email, role, status, lockoutUntil, createdAt
+    `SELECT userID, name, email, role, status, lockoutUntil, createdAt, lastSeenAt, archivedAt, archiveReason
      FROM Users ORDER BY createdAt DESC`
   );
   res.json(result.rows);
@@ -204,6 +204,10 @@ router.patch("/:id", async (req, res) => {
     const save = (run) => run(
       `UPDATE Users
           SET role = COALESCE($1, role), status = COALESCE($2, status),
+              -- coming back from an archive restarts the inactivity clock and clears the archive stamp
+              lastSeenAt = CASE WHEN $2::text = 'Active' AND status <> 'Active' THEN NOW() ELSE lastSeenAt END,
+              archivedAt = CASE WHEN $2::text = 'Active' THEN NULL ELSE archivedAt END,
+              archiveReason = CASE WHEN $2::text = 'Active' THEN NULL ELSE archiveReason END,
               name = CASE WHEN username IS NULL THEN name ELSE username || '.' || $4 END
         WHERE userID = $3
        RETURNING userID, name, email, role, status`,

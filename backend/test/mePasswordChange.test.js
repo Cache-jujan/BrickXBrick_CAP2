@@ -39,7 +39,8 @@ stub("../src/lib/db", {
       state.attempts = next;
       return { rowCount: 1, rows: [{ failedloginattempts: next, locked: false }] };
     }
-    if (text.startsWith("update")) state.updates.push({ text, params });
+    // the "last seen" stamp that requireAuth writes is not what these tests count
+    if (text.startsWith("update") && !text.includes("lastseenat = now()")) state.updates.push({ text, params });
     return { rowCount: 1, rows: [] };
   },
 });

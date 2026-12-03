@@ -76,8 +76,8 @@ export function AuditTrail({ load, reloadKey = 0, showProject = false }) {
                     <tr key={event.id}>
                       <td data-label={t("audit.when")} className="audit-when">{formatDate(event.occurredAt, DATETIME_OPTIONS)}</td>
                       <td data-label={t("audit.who")}>
-                        <strong>{event.actor.name || t("audit.unknown_user")}</strong>
-                        {event.actor.role && <span className="audit-role">{event.actor.role}</span>}
+                        <strong>{event.actor.name || (event.actor.role === "System" ? t("audit.system") : t("audit.unknown_user"))}</strong>
+                        {event.actor.role && event.actor.role !== "System" && <span className="audit-role">{event.actor.role}</span>}
                       </td>
                       {showProject && (
                         <td data-label={t("nav.project")}>
