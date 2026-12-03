@@ -21,7 +21,7 @@ test("only an active, non-admin account idle past the cutoff is inactive", () =>
   assert.equal(isInactive({ ...base, lastseenat: daysAgo(89) }, NOW, 90), false);
   assert.equal(isInactive({ ...base, role: "System Administrator" }, NOW, 90), false);
   assert.equal(isInactive({ ...base, status: "Inactive" }, NOW, 90), false);
-  assert.equal(isInactive({ ...base, lastseenat: null }, NOW, 90), false);
+  assert.equal(isInactive({ ...base, lastseenat: null }, NOW, 90), false); // no dates at all: kept
   assert.equal(inactiveCutoff(NOW, 90).toISOString(), daysAgo(90).toISOString());
 });
 
@@ -34,7 +34,7 @@ function fakeDb({ users, openWorkIds = [], lockFree = true, days = "90" }) {
     if (q.startsWith("SELECT pg_try_advisory_xact_lock")) return { rows: [{ got: lockFree }] };
     if (q.startsWith("SAVEPOINT") || q.startsWith("RELEASE") || q.startsWith("ROLLBACK")) return { rows: [] };
     if (q.includes("FROM users WHERE status = 'Active'") && q.includes("lastSeenAt < $2")) {
-      return { rows: users.filter((u) => u.status === "Active" && u.role !== "System Administrator" && u.lastseenat && u.lastseenat < params[1]) };
+      return { rows: users.filter((u) => u.status === "Active" && u.role !== "System Administrator" && ((u.lastseenat && u.lastseenat < params[1]) || (!u.lastseenat && u.createdat && u.createdat < params[2]))) };
     }
     if (q.includes("FROM users WHERE userID = $1 FOR UPDATE")) return { rows: users.filter((u) => u.userid === params[0]) };
     if (q.includes("FROM projects")) return { rows: openWorkIds.includes(params[0]) ? [{ name: "Casa", asrole: "Project Manager" }] : [] };
@@ -48,7 +48,9 @@ function fakeDb({ users, openWorkIds = [], lockFree = true, days = "90" }) {
   return { log, deps: { query: run, withTransaction: (fn) => fn({ query: run }), now: NOW } };
 }
 
-const U = (id, role, ageDays, status = "Active") => ({ userid: id, name: id, role, status, lastseenat: ageDays === null ? null : daysAgo(ageDays) });
+const U = (id, role, ageDays, status = "Active", createdDaysAgo = 400) => ({
+  userid: id, name: id, role, status, lastseenat: ageDays === null ? null : daysAgo(ageDays), createdat: daysAgo(createdDaysAgo),
+});
 
 test("archives an idle account, writes the audit row and tells the System Administrator", async () => {
   const { log, deps } = fakeDb({ users: [U("u1", "Purchaser", 120)] });
@@ -82,4 +84,15 @@ test("does nothing when another server holds the lock, or when everyone is recen
 test("a changed setting changes the cutoff", async () => {
   const { deps } = fakeDb({ users: [U("u1", "Purchaser", 50)], days: "30" });
   assert.equal((await runAccountArchive(deps)).archived.length, 1);
+});
+
+test("an account that never signed in is archived 14 days after it was created (a wrong email cannot hold a role place)", async () => {
+  const { log, deps } = fakeDb({ users: [U("typo", "Purchaser", null, "Active", 15), U("new", "Purchaser", null, "Active", 5), U("sa", "System Administrator", null, "Active", 60)] });
+  const out = await runAccountArchive(deps);
+  assert.deepEqual(out.archived.map((a) => a.userId), ["typo"]);
+  assert.match(log.updates[0][2], /Never signed in within 14 days/);
+  assert.equal(log.audits.length, 1);
+  assert.match(log.notices[0][5] ?? log.notices[0].join(" "), /never signed in/);
+  assert.equal(isInactive({ status: "Active", role: "Purchaser", lastseenat: null, createdat: daysAgo(13) }, NOW, 90), false);
+  assert.equal(isInactive({ status: "Active", role: "Purchaser", lastseenat: null, createdat: daysAgo(15) }, NOW, 90), true);
 });
