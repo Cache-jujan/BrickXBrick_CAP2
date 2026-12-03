@@ -21,8 +21,3 @@ Every file that enters the system (task photos, receipts, avatars, payment proof
 2. Build a PDF that runs JavaScript when opened (the test `fileSafety.test.js` creates one) and upload it: refused, "contains scripts, embedded files or auto-run actions".
 3. Append `<script>...</script>` to a JPEG and upload it: accepted, but the stored copy ends at the picture; the script is gone.
 4. A normal phone photo and a normal PDF receipt still upload.
-
-## Not covered (be honest about it)
-- A picture that looks like a receipt but is fake or edited. That is the job of F9 screening, Project Manager review and blockchain anchoring, not of file checks.
-- Virus scanning with a malware engine (for example ClamAV). Recommended for production hosting; the gate above removes scripts and hidden data but is not an antivirus.
-- Re-encoding every image (strips everything but costs a native image library). Listed under Recommendations.
