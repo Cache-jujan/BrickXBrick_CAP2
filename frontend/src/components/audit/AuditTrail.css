@@ -34,38 +34,7 @@
   .audit-table td { display: block; padding: var(--space-1) 0; border: none; }
 }
 
-/* Activity panel on the project page (components/audit/ProjectActivity.jsx) */
-.audit-panel {
-  margin-top: var(--space-6);
-  margin-bottom: var(--space-6);
-}
-.audit-panel-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: var(--space-3) 0;
-  background: none;
-  border: none;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-ink);
-  cursor: pointer;
-  text-align: left;
-}
-.audit-panel-toggle h2 {
-  font-size: var(--text-base);
-  font-weight: 650;
-  margin: 0;
-}
-.audit-panel-toggle:focus-visible {
-  outline: 2px solid var(--color-brick);
-  outline-offset: 2px;
-}
-.audit-panel-sub {
-  color: var(--color-ink-soft);
-  font-size: var(--text-sm);
-  margin: var(--space-3) 0 var(--space-4);
-}
+/* Activity section on the project page (components/audit/ProjectActivity.jsx); its heading is the shared .section-head */
 .audit-panel-filter {
   max-width: 260px;
   margin-bottom: var(--space-4);
