@@ -855,6 +855,7 @@ export function ContractPage() {
                   />
                   <Field
                     label={t("contract.pay_ref")}
+                    required
                     maxLength={100}
                     value={payForm.referenceNo}
                     error={fieldErrors.referenceNo}
@@ -934,7 +935,7 @@ export function ContractPage() {
             <div className="modal-actions">
               <Button variant="secondary" onClick={() => setDialog(null)} disabled={Boolean(busy)}>{t("contract.cancel")}</Button>
               {dialog === "payment" && (
-                <Button onClick={handlePayment} disabled={Boolean(busy) || !String(payForm.amount).trim() || !payForm.receivedOn}>
+                <Button onClick={handlePayment} disabled={Boolean(busy) || !String(payForm.amount).trim() || !payForm.receivedOn || payForm.referenceNo.trim().length < 2}>
                   {busy === "payment" ? (proofFile ? t("contract.pay_saving_proof") : t("contract.pay_saving")) : t("contract.pay_save")}
                 </Button>
               )}
