@@ -73,9 +73,15 @@ test("photo is uploaded FIRST, then one batch carries only the URL; synced row i
   assert.equal(calls.fetches.length, 1);
   assert.equal(calls.fetches[0].url, "http://api.test/api/sync");
   assert.equal(calls.fetches[0].init.headers.Authorization, "Bearer test-token");
-  assert.deepEqual(calls.fetches[0].body.items, [
-    { uuid: updateId, type: "task_update", data: { taskId: "t1", photoUrl: "https://r2/tasks/t1/a.jpg", note: "done" } },
-  ]);
+  // N1: every item also carries the phone's capturedAt (no lastServerSeenAt: this phone never reached the server).
+  const [sent] = calls.fetches[0].body.items;
+  assert.equal(calls.fetches[0].body.items.length, 1);
+  assert.equal(typeof sent.capturedAt, "string");
+  assert.deepEqual(
+    { uuid: sent.uuid, type: sent.type, data: sent.data },
+    { uuid: updateId, type: "task_update", data: { taskId: "t1", photoUrl: "https://r2/tasks/t1/a.jpg", note: "done" } }
+  );
+  assert.ok(!("lastServerSeenAt" in sent));
 
   assert.equal(result.synced, 1);
   assert.equal(result.tasks.synced, 1);

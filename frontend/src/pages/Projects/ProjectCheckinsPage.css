@@ -53,6 +53,7 @@
   font-size: var(--text-xs);
   font-weight: 700;
 }
+.checkin-flag-clock { background: var(--color-warning-bg); color: var(--color-warning); }
 .checkin-summary { white-space: pre-wrap; margin-bottom: var(--space-3); max-width: 80ch; }
 .checkin-issues {
   padding: var(--space-3) var(--space-4);

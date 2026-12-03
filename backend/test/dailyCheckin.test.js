@@ -188,6 +188,38 @@ test("submit: a slot filled outside its window is accepted but not on time", asy
   assert.equal(db.calls.find((c) => c.sql.startsWith("INSERT INTO daily_progress_checkins")).params[10], false);
 });
 
+// N1: a phone clock turned back never earns "on time".
+test("submit: Morning captured 09:00 Manila with lastServerSeenAt 14:00 the same day is late and clockSuspect", async () => {
+  const db = fakeDb();
+  const later = new Date("2026-10-23T08:00:00Z"); // 16:00 Manila: the check-in arrives now
+  await submitCheckin(
+    {
+      user: SM,
+      input: input({ slot: "Morning", capturedAt: "2026-10-23T01:00:00Z", lastServerSeenAt: "2026-10-23T06:00:00Z" }), // 09:00 and 14:00 Manila
+      now: later,
+    },
+    db
+  );
+  const insert = db.calls.find((c) => c.sql.startsWith("INSERT INTO daily_progress_checkins"));
+  assert.equal(insert.params[10], false); // onTime: 09:00 is inside 05:00-10:00, but the clock was turned back
+  assert.equal(insert.params[12], true); // clockSuspect
+  assert.equal(insert.params[11].toISOString(), "2026-10-23T06:00:00.000Z"); // lastServerSeenAt stored
+});
+
+test("submit: the same Morning check-in without a turned-back clock is still on time", async () => {
+  const later = new Date("2026-10-23T02:30:00Z"); // 10:30 Manila
+  for (const lastServerSeenAt of ["2026-10-23T00:30:00Z", undefined, "garbage"]) {
+    const db = fakeDb();
+    await submitCheckin(
+      { user: SM, input: input({ slot: "Morning", capturedAt: "2026-10-23T01:00:00Z", lastServerSeenAt }), now: later },
+      db
+    );
+    const insert = db.calls.find((c) => c.sql.startsWith("INSERT INTO daily_progress_checkins"));
+    assert.equal(insert.params[10], true, String(lastServerSeenAt)); // onTime
+    assert.equal(insert.params[12], false, String(lastServerSeenAt)); // not suspect
+  }
+});
+
 test("submit: a replay of the same id by the same person returns the saved row and writes nothing", async () => {
   const saved = { checkinid: ID(700), submittedby: SM.id, projectid: PROJECT };
   const db = fakeDb({ existingById: saved });

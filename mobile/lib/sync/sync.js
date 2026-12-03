@@ -6,7 +6,11 @@
 //      photo (POST /api/tasks/:id/photo) and save the URL on the row, so a
 //      failed batch never uploads the same photo twice;
 //      (daily check-ins do the same for each of their photos, up to 3);
-//   2. send ONE batch: { items: [{ uuid, type: "expense" | "task_update" | "daily_checkin", data }] }
+//   2. send ONE batch: { items: [{ uuid, type: "expense" | "task_update" | "daily_checkin", data,
+//        capturedAt, lastServerSeenAt? }] }
+//      capturedAt is the phone's clock when the item was saved; lastServerSeenAt is the
+//      newest server time the phone had heard then (N1, lib/sync/server-clock.js). It is
+//      left out when the phone had never reached the server. The server compares them.
 //
 // Response: { syncedIds: [...], rejected: [{ id, code, message }] }
 //   - syncedIds  -> marked synced, then purged from SQLite (10.9)
@@ -48,6 +52,7 @@ import {
   deleteQueuedPhoto,
 } from "@/lib/sync/task-photo";
 import { devLog } from "@/lib/sync/log";
+import { recordServerTime } from "@/lib/sync/server-clock";
 
 // Step 1 for the task updates: make sure each has a server photo URL.
 // Returns the rows that are ready to be sent. A permanent refusal marks the row
@@ -132,6 +137,12 @@ async function uploadQueuedScans(rows, upload, removeFile, result) {
   }
 }
 
+// N1: the two clock stamps one item carries. lastServerSeenAt is left out (not
+// null) when the phone had never reached the server.
+function clockStamps(capturedAt, lastServerSeenAt) {
+  return { capturedAt, ...(lastServerSeenAt ? { lastServerSeenAt } : {}) };
+}
+
 function unauthorizedError() {
   const error = new Error("Sign-in expired");
   // @ts-ignore: a flag the callers look for, same as in task-photo.js
@@ -182,11 +193,17 @@ async function syncOnce(deps) {
   result.postponedItems.push(...checkinPhotos.postponedItems);
 
   const items = [
-    ...expenseRows.map((row) => ({ uuid: row.uuid, type: "expense", data: JSON.parse(row.payload) })),
+    ...expenseRows.map((row) => ({
+      uuid: row.uuid,
+      type: "expense",
+      data: JSON.parse(row.payload),
+      ...clockStamps(row.created_at, row.last_server_seen_at),
+    })),
     ...photos.ready.map((row) => ({
       uuid: row.update_id,
       type: "task_update",
       data: { taskId: row.task_id, photoUrl: row.server_photo_url, ...(row.note ? { note: row.note } : {}) },
+      ...clockStamps(row.created_at, row.last_server_seen_at),
     })),
     ...checkinPhotos.ready.map((row) => ({
       uuid: row.client_id,
@@ -202,6 +219,7 @@ async function syncOnce(deps) {
         taskIds: row.task_ids,
         photoUrls: row.server_photo_urls,
       },
+      ...clockStamps(row.captured_at, row.last_server_seen_at),
     })),
   ];
 
@@ -213,6 +231,7 @@ async function syncOnce(deps) {
     });
     if (res.status === 401) throw unauthorizedError(); // the sign-in token was refused; queue is kept
     if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
+    recordServerTime(res); // N1: remember the server's time for the next saved item
 
     const body = await res.json();
     const syncedIds = body.syncedIds ?? [];

@@ -283,10 +283,16 @@ export function ProjectCheckinsPage() {
                       {c.submittedByName} · sent {timeLabel(c.submittedAt)}
                       {!c.onTime && <span className="checkin-late"> · outside its time window</span>}
                     </p>
+                    {c.clockSuspect && (
+                      <p className="checkin-meta checkin-clock">
+                        {t("checkins.taken_received", { taken: timeLabel(c.capturedAt), received: timeLabel(c.submittedAt) })}
+                      </p>
+                    )}
                   </div>
                   <div className="checkin-badges">
                     <Badge status={c.siteStatus === "On Track" ? "On Track" : c.siteStatus === "Delayed" ? "At Risk" : "Overdue"}>{c.siteStatus}</Badge>
                     {c.needsPmAction && <span className="checkin-flag">Needs your action</span>}
+                    {c.clockSuspect && <span className="checkin-flag checkin-flag-clock">{t("checkins.phone_clock_changed")}</span>}
                   </div>
                 </div>
 
