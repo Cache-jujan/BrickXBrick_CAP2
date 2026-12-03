@@ -38,7 +38,8 @@ const { assertDatesUnlocked } = require("../lib/projectDateLock");
 const { assertIdentityUnlocked } = require("../lib/projectIdentityLock");
 const { parseStartRequest, loadSource, buildStructure, insertStructure } = require("../lib/projectStructure");
 const { notifyGeneralManagers } = require("../lib/notify");
-const { GATE_CODE } = require("../lib/procurementGate");
+const { findOpenItems, notifyProjectCompleted } = require("../lib/projectCompletion");
+const { notifyRemovedManager } = require("../lib/managerChangeNotice");
 const { closeOpenTicketsForProject } = require("../lib/projectClosure");
 const { LIMITS, InputError, text, amount } = require("../lib/inputRules");
 
