@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import * as Crypto from "expo-crypto";
@@ -41,9 +41,9 @@ export default function CaptureScreen() {
   // at Turn In. Only a receipt opened from one request keeps that request.
   const mode: DraftMode = draft.ticket && draft.mode === "single" ? "single" : "split";
   const isSplit = mode === "split";
-  // The Purchaser's receipts wait on Turn In; a Site Manager has no such tab and stays on their list.
+  // The Purchaser's receipts wait on Turn In; a Site Manager has no such tab and goes to their Requests screen.
   const isSiteManager = getSession()?.user.role === "Site Manager";
-  const afterSnap = isSiteManager ? "/" : "/turn-in";
+  const afterSnap = isSiteManager ? ("/site-manager/my-requests" as Href) : ("/turn-in" as Href);
 
   // The Purchaser does not choose a project here. The receipt is scanned first and matched to the open
   // requests (in every project they can see) once it has been read.
@@ -316,6 +316,17 @@ export default function CaptureScreen() {
         >
           <Text style={file ? styles.outlinedButtonText : styles.primaryButtonText}>{t("mx.take_photo")}</Text>
         </Pressable>
+        {/* Several receipts in a row: an in-app camera that stays open (app/expense/batch-capture.tsx).
+            Only for "snap now" (no request picked): a receipt opened from one request is a single flow. */}
+        {isSplit && !file && (
+          <Pressable
+            onPress={() => router.push("/expense/batch-capture")}
+            style={({ pressed }) => [styles.outlinedButton, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.outlinedButtonText}>{t("mx.scan_several")}</Text>
+          </Pressable>
+        )}
         <View style={styles.buttonRow}>
           <Pressable
             onPress={handleGallery}
