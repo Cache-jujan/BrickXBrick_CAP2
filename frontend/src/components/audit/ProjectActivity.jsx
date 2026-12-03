@@ -20,7 +20,7 @@ const TYPE_LABEL = {
 
 export function ProjectActivity({ projectId }) {
   const { t } = useLocale();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [entityType, setEntityType] = useState("");
   const load = useCallback(
     (paging) => getProjectAudit(projectId, { ...(entityType ? { entityType } : {}), ...paging }),
