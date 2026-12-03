@@ -55,6 +55,17 @@ class InputError extends Error {
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const LINE_BREAKS = /[\r\n\t]+/g;
 
+// Characters you cannot see but that change what a name looks like or how it compares:
+// text-direction overrides (they make "photo\u202Egnp.exe" read as "photoexe.png"), zero-width
+// spaces (two names that look the same but are not equal), the soft hyphen and the byte-order mark.
+// Zero-width joiner and non-joiner are kept on purpose: emoji families and some scripts need them.
+const HIDDEN_CHARS = /[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/** Remove the invisible look-alike characters above from any text. */
+function stripHidden(value) {
+  return typeof value === "string" ? value.replace(HIDDEN_CHARS, "") : value;
+}
+
 const charCount = (s) => Array.from(s).length;
 
 /**
@@ -70,7 +81,7 @@ function text(value, { field, label, max, min = 0, required = false, multiline =
   }
   if (typeof value !== "string") throw new InputError(`${name} must be text`, field);
 
-  let s = value.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "");
+  let s = value.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "").replace(HIDDEN_CHARS, "");
   // One-line fields: line breaks become spaces and runs of spaces collapse to one
   // ("Juan          Cruz" is stored as "Juan Cruz").
   if (!multiline) s = s.replace(LINE_BREAKS, " ").replace(/\s{2,}/g, " ");
@@ -163,4 +174,4 @@ function collect(checks) {
   return { errors, values };
 }
 
-module.exports = { LIMITS, InputError, text, amount, quantity, email, uuid, collect };
+module.exports = { LIMITS, InputError, stripHidden, text, amount, quantity, email, uuid, collect };

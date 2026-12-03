@@ -44,6 +44,7 @@ const LABEL = {
 const CURRENCY_TEXT = new Set(["PHP", "P", "PESO", "PESOS"]);
 
 const { assertZipIsReasonable, assertNoActiveContent } = require("./zipGuard");
+const { stripHidden } = require("./inputRules");
 const MAX_ITEMS = 2000;
 
 // "M ATERIAL COST" -> "MATERIALCOST"
@@ -53,7 +54,7 @@ function normLabel(text) {
 
 function cleanText(value) {
   if (value === null || value === undefined) return null;
-  const s = String(value).replace(/\s+/g, " ").trim();
+  const s = stripHidden(String(value)).replace(/\s+/g, " ").trim();
   return s.length ? s : null;
 }
 

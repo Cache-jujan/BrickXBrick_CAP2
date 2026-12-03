@@ -5,6 +5,8 @@
 // material cost (=G35*0.5), a fixed amount (11,700), included in the item
 // prices (Glass Walls and Doors: "LABOR-MATERIAL COST"), or none.
 
+const { stripHidden } = require("./inputRules");
+
 const LABOR_MODES = ["rate", "amount", "included", "none"];
 
 // Adviser item 6: what kind of cost each section is, so the BOM explains the
@@ -298,10 +300,10 @@ function validateBomPayload(body) {
   let itemCount = 0;
   const out = sections.map((s, si) => {
     const p = `sections[${si}]`;
-    const name = typeof s?.name === "string" ? s.name.replace(/\s+/g, " ").trim() : "";
+    const name = typeof s?.name === "string" ? stripHidden(s.name).replace(/\s+/g, " ").trim() : "";
     if (!name) fieldError(errors, `${p}.name`, "Section name is required");
     if (name.length > 150) fieldError(errors, `${p}.name`, "Section name is too long (150 max)");
-    const subheading = typeof s?.subheading === "string" && s.subheading.trim() ? s.subheading.trim().slice(0, 200) : null;
+    const subheading = typeof s?.subheading === "string" && stripHidden(s.subheading).trim() ? stripHidden(s.subheading).trim().slice(0, 200) : null;
     const costCategory = s?.costCategory === undefined || s?.costCategory === null ? DEFAULT_COST_CATEGORY : s.costCategory;
     if (!COST_CATEGORIES.includes(costCategory)) {
       fieldError(errors, `${p}.costCategory`, `Cost category must be one of: ${COST_CATEGORIES.join(", ")}`);
@@ -325,8 +327,8 @@ function validateBomPayload(body) {
     itemCount += items.length;
     const normItems = items.map((it, ii) => {
       const ip = `${p}.items[${ii}]`;
-      const description = typeof it?.description === "string" ? it.description.replace(/\s+/g, " ").trim() : "";
-      const unit = typeof it?.unit === "string" ? it.unit.trim() : "";
+      const description = typeof it?.description === "string" ? stripHidden(it.description).replace(/\s+/g, " ").trim() : "";
+      const unit = typeof it?.unit === "string" ? stripHidden(it.unit).trim() : "";
       const quantity = num(it?.quantity);
       const unitCost = num(it?.unitCost);
       if (!description) fieldError(errors, `${ip}.description`, "Description is required");
