@@ -14,3 +14,15 @@ export async function reviewProgressSubmission(logId, decision, reason) {
   });
   return data;
 }
+
+// Project Manager: acknowledge many pending submissions at once (max 50). Flagging stays one at a time.
+export async function bulkAcknowledgeSubmissions(logIds) {
+  const { data } = await apiClient.patch("/api/tasks/progress-log/review-bulk", { logIds });
+  return data; // { acknowledged: [ids], skipped: [{ id, reason }] }
+}
+
+// General Manager: tasks escalated after 3 flags, each with the last 3 reasons and any pending submission.
+export async function listEscalatedReviews() {
+  const { data } = await apiClient.get("/api/tasks/progress-log");
+  return data;
+}

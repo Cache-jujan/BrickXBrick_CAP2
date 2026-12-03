@@ -46,9 +46,23 @@ const PM = "Project Manager";
 const CONTRACT_EDITABLE_STATUSES = ["Draft", "Active"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+// Only a Word .docx is accepted (same idea as the BOM upload's .xlsx filter). A macro file
+// renamed to .docx passes the name check and is refused later by assertNoActiveContent.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const name = String(file.originalname || "").toLowerCase();
+    if (!name.endsWith(".docx")) {
+      return cb(httpError(400, "Upload the contract as a Word .docx file (.doc and macro files .docm are not accepted)."));
+    }
+    if (![DOCX_MIME, "application/octet-stream", ""].includes(file.mimetype)) {
+      return cb(httpError(400, `Unsupported file type: ${file.mimetype}. Upload a .docx file.`));
+    }
+    cb(null, true);
+  },
 });
 
 function sendError(res, err) {
@@ -228,7 +242,11 @@ router.post("/extract", requireRole(GM), (req, res, next) => {
   try {
     await loadProject(query, req.params.projectId);
     if (!req.file) throw httpError(400, 'Attach the contract file in the "file" field');
-    const result = extractContract(req.file.buffer, req.file.originalname);
+    const buf = req.file.buffer;
+    if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+      throw httpError(400, "The file is not a valid .docx document.");
+    }
+    const result = extractContract(buf, req.file.originalname);
     res.json({ ...result, fileName: String(req.file.originalname).replace(/[^\w.\- ()]/g, "_").slice(0, 255) });
   } catch (err) {
     sendError(res, err);

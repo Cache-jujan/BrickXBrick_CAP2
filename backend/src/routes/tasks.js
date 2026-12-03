@@ -19,9 +19,9 @@ const {
     buildStorageKey,
     documentUrl,
 } = require("../lib/taskDocuments");
-const { submitTaskProgress, getTaskForUser, hasPendingReview, awaitingReview, taskReviewNotice } = require("../lib/taskProgress");
+const { submitTaskProgress, getTaskForUser, hasPendingReview, awaitingReview } = require("../lib/taskProgress");
 const { assertProjectNotOnHold, assertProjectNotTerminated } = require("../lib/projectHold");
-const { notify } = require("../lib/notify");
+const { reviewSubmission, bulkAcknowledge } = require("../lib/taskReview");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -92,26 +92,6 @@ const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: MAX_PHOTO_BYTES },
 });
-
-// task + its milestone's project, for the PM-ownership check on review.
-async function getLogForReview(logId) {
-    const result = await query(
-        `SELECT l.*, t.milestoneId, t.taskName, t.status AS taskStatus,
-                m.projectId, p.projectManagerId
-           FROM task_progress_log l
-           JOIN tasks t ON t.taskId = l.taskId
-           JOIN milestones m ON m.milestoneId = t.milestoneId
-           JOIN projects p ON p.projectId = m.projectId
-          WHERE l.logId = $1`,
-        [logId]
-    );
-    if (result.rowCount === 0) {
-        const err = new Error(`Progress log entry ${logId} not found`);
-        err.status = 404;
-        throw err;
-    }
-    return result.rows[0];
-}
 
 // Same four checks, same messages, for every route that accepts a task photo.
 function assertEvidencePhoto(file) {
@@ -215,19 +195,41 @@ router.post("/:id/progress", requireRole("Site Manager"), upload.single("photo")
 
 // GET /progress-log: PM's review queue, scoped to projects they manage.
 // ?status= filters reviewStatus, defaults to Pending Review.
-router.get("/progress-log", requireRole("Project Manager"), async (req, res, next) => {
+router.get("/progress-log", requireRole("Project Manager", "General Manager"), async (req, res, next) => {
     try {
+        if (req.user.role === "General Manager") {
+            // The GM sees only tasks escalated after 3 flags: the pending submission (if the
+            // Site Manager has resubmitted) and the last three flag reasons.
+            const escalated = await query(
+                `SELECT t.taskId, t.taskName, t.milestoneId, m.name AS milestoneName, p.name AS projectName,
+                        t.reviewEscalatedAt,
+                        pl.logId, pl.photoEvidenceURL, pl.note, pl.createdAt, u.name AS submittedByName,
+                        COALESCE((SELECT json_agg(r.reason ORDER BY r.at DESC)
+                                    FROM (SELECT f.reviewReason AS reason, f.reviewedAt AS at
+                                            FROM task_progress_log f
+                                           WHERE f.taskId = t.taskId AND f.reviewStatus = 'Flagged'
+                                           ORDER BY f.reviewedAt DESC LIMIT 3) r), '[]'::json) AS flagReasons
+                   FROM tasks t
+                   JOIN milestones m ON m.milestoneId = t.milestoneId
+                   JOIN projects p ON p.projectId = m.projectId
+                   LEFT JOIN task_progress_log pl ON pl.taskId = t.taskId AND pl.reviewStatus = 'Pending Review'
+                   LEFT JOIN users u ON u.userId = pl.submittedBy
+                  WHERE t.reviewEscalatedAt IS NOT NULL AND p.status <> 'Cancelled'
+                  ORDER BY t.reviewEscalatedAt ASC`
+            );
+            return res.json(escalated.rows);
+        }
         const status = req.query.status || "Pending Review";
         // D-13: previously selected only t.milestoneId, the review card
         // showed a raw UUID with no project, so the PM couldn't tell which
         // project/milestone a submission belonged to without a lookup.
         const result = await query(
-            `SELECT l.*, t.taskName, t.milestoneId, m.name AS milestoneName, p.name AS projectName
+            `SELECT l.*, t.taskName, t.milestoneId, t.reviewEscalatedAt, m.name AS milestoneName, p.name AS projectName
                FROM task_progress_log l
                JOIN tasks t ON t.taskId = l.taskId
                JOIN milestones m ON m.milestoneId = t.milestoneId
                JOIN projects p ON p.projectId = m.projectId
-              WHERE p.projectManagerId = $1 AND l.reviewStatus = $2
+              WHERE p.projectManagerId = $1 AND l.reviewStatus = $2 AND p.status <> 'Cancelled'
               ORDER BY l.createdAt ASC`,
             [req.user.id, status]
         );
@@ -237,104 +239,73 @@ router.get("/progress-log", requireRole("Project Manager"), async (req, res, nex
     }
 });
 
-// PATCH /progress-log/:logId/review, PM only, must own the project.
+// PATCH /progress-log/review-bulk, PM only. body { logIds: [...] } (max 50).
+// Acknowledge only: flagging needs a reason, so it stays one at a time. One transaction
+// per item, so a submission that can't be accepted (already reviewed, someone else's
+// project) is skipped and listed, and the rest still go through.
+router.patch("/progress-log/review-bulk", requireRole("Project Manager"), async (req, res, next) => {
+    try {
+        const result = await bulkAcknowledge(withTransaction, {
+            logIds: req.body && req.body.logIds,
+            actor: { id: req.user.id, role: req.user.role },
+        });
+        res.json(result);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// PATCH /progress-log/:logId/review. The owning PM reviews; the GM reviews only a task
+// escalated after 3 flags (see lib/taskReview.js for the rules).
 // decision: "Acknowledge" -> task flips to Completed, milestone recalcs.
 //           "Flag" (requires reason) -> task untouched, SM must resubmit.
-router.patch("/progress-log/:logId/review", requireRole("Project Manager"), async (req, res, next) => {
+router.patch("/progress-log/:logId/review", requireRole("Project Manager", "General Manager"), async (req, res, next) => {
     try {
-        const { decision } = req.body;
-        const reason = text(req.body.reason, { field: "reason", label: "Reason", max: LIMITS.reason, multiline: true });
-
-        if (decision !== "Acknowledge" && decision !== "Flag") {
-            const err = new Error('decision must be "Acknowledge" or "Flag"');
-            err.status = 400;
-            throw err;
-        }
-        if (decision === "Flag" && !reason) {
-            const err = new Error("reason is required when flagging a submission");
-            err.status = 400;
-            throw err;
-        }
-
-        const log = await getLogForReview(req.params.logId);
-
-        if (log.projectmanagerid !== req.user.id) {
-            const err = new Error("You may only review submissions on projects you manage");
-            err.status = 403;
-            throw err;
-        }
-        await assertProjectNotTerminated(query, { projectId: log.projectid });
-
-        // D-06: the old check-then-act (read reviewStatus, then UPDATE)
-        // let concurrent Acknowledge + Flag both pass the read and both
-        // succeed, leaving the log Flagged while the task flipped to
-        // Completed. Claim the row atomically: only the request that
-        // actually flips Pending Review -> something else proceeds; the
-        // other gets 0 rows back and 409s.
-        const result = await withTransaction(async (client) => {
-            const claim = await client.query(
-                `UPDATE task_progress_log
-                    SET reviewStatus = $1::varchar,
-                        reviewedBy = $2,
-                        reviewedAt = NOW(),
-                        reviewReason = $3
-                  WHERE logId = $4 AND reviewStatus = 'Pending Review'
-                  RETURNING *`,
-                [
-                    decision === "Acknowledge" ? "Acknowledged" : "Flagged",
-                    req.user.id,
-                    decision === "Flag" ? reason : null,
-                    req.params.logId,
-                ]
-            );
-            if (claim.rowCount === 0) {
-                const err = new Error("This submission was already reviewed");
-                err.status = 409;
-                throw err;
-            }
-            const updatedLog = claim.rows[0];
-
-            let task;
-            if (decision === "Acknowledge") {
-                // updatedBy reflects the SM who did the work, not the PM
-                // reviewing it: reviewedBy on the log row already tracks
-                // the PM's action separately.
-                const taskUpdate = await client.query(
-                    `UPDATE tasks
-                        SET completionPercentage = 100,
-                            status = 'Completed'::varchar,
-                            photoEvidenceURL = $1,
-                            updatedBy = $2,
-                            lastUpdatedAt = NOW()
-                      WHERE taskId = $3
-                      RETURNING *`,
-                    [updatedLog.photoevidenceurl, updatedLog.submittedby, updatedLog.taskid]
-                );
-                task = taskUpdate.rows[0];
-
-                await recalcMilestoneProgress(client, log.milestoneid);
-            } else {
-                const taskResult = await client.query("SELECT * FROM tasks WHERE taskId = $1", [updatedLog.taskid]);
-                task = taskResult.rows[0];
-            }
-
-            // Tell the Site Manager the outcome (shows on their phone as a
-            // pop-up and in Notifications). Same transaction: no notice for a
-            // review that didn't happen.
-            const notice = taskReviewNotice({ decision, taskName: log.taskname, reason });
-            await notify(client, {
-                recipientIds: [updatedLog.submittedby],
-                excludeUserId: req.user.id,
-                type: notice.type,
-                entityType: "Task",
-                entityId: updatedLog.taskid,
-                message: notice.message,
-            });
-
-            return { log: updatedLog, task };
-        });
-
+        const result = await withTransaction((client) =>
+            reviewSubmission(client, {
+                logId: req.params.logId,
+                decision: req.body.decision,
+                reason: req.body.reason,
+                actor: { id: req.user.id, role: req.user.role },
+            })
+        );
         res.json(result);
+    } catch (err) {
+        next(err);
+    }
+});
+
+// GET /:id/progress-history: every submission for a task, newest first, with the verdict,
+// reason and reviewer. The assigned Site Manager, the owning PM and any GM may read it.
+router.get("/:id/progress-history", requireRole("Site Manager", "Project Manager", "General Manager"), async (req, res, next) => {
+    try {
+        if (!isUUID(req.params.id)) return res.status(404).json({ error: "Task not found" });
+        const found = await query(
+            `SELECT t.assignedTo, p.projectManagerId
+               FROM tasks t
+               JOIN milestones m ON m.milestoneId = t.milestoneId
+               JOIN projects p ON p.projectId = m.projectId
+              WHERE t.taskId = $1`,
+            [req.params.id]
+        );
+        if (found.rowCount === 0) return res.status(404).json({ error: "Task not found" });
+        const { assignedto, projectmanagerid } = found.rows[0];
+        const allowed =
+            req.user.role === "General Manager" ||
+            (req.user.role === "Project Manager" && projectmanagerid === req.user.id) ||
+            (req.user.role === "Site Manager" && assignedto === req.user.id);
+        if (!allowed) return res.status(403).json({ error: "You may not see this task's history" });
+
+        const history = await query(
+            `SELECT l.logId, l.photoEvidenceURL, l.note, l.reviewStatus, l.reviewReason,
+                    l.reviewedAt, l.createdAt, ru.name AS reviewedByName
+               FROM task_progress_log l
+               LEFT JOIN users ru ON ru.userId = l.reviewedBy
+              WHERE l.taskId = $1
+              ORDER BY l.createdAt DESC`,
+            [req.params.id]
+        );
+        res.json(history.rows);
     } catch (err) {
         next(err);
     }

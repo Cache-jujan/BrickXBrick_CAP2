@@ -139,7 +139,7 @@ export function OpenRequestsPage() {
         <Banner tone="empty" title={t("open_requests.empty_title")}>{t("open_requests.empty_body")}</Banner>
       )}
 
-      <div className="open-requests-groups">
+      <div className="open-requests-groups"> 
       {groups.map((group) => (
         <Card key={group.key} className="open-requests-group">
           <div className="open-requests-group-head">

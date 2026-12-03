@@ -1,6 +1,7 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { useLocale } from "../../i18n/LocaleProvider";
 import { STATUS_META, assigneeLabel, byDueDate, formatDue, statusMeta, taskIsOverdue } from "./milestoneUtils";
+import { splitTasks } from "../../utils/taskArchive";
 import { useTaskFileDrop } from "./useTaskFileDrop";
 import "./MilestoneBoard.css";
 
@@ -67,12 +68,40 @@ function BoardTask({ task, milestone, canManage, onCompleteTask, onOpenDocuments
   );
 }
 
+// A closed-by-default fold of finished tasks. Not remembered between visits.
+function TaskFold({ id, label, tasks, renderTask }) {
+  const [open, setOpen] = useState(false);
+  if (tasks.length === 0) return null;
+  return (
+    <div className="board-fold">
+      <button type="button" className="board-fold-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" focusable="false" className={open ? "is-open" : ""}><path d="m4 2.5 3.5 3.5L4 9.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        {label}
+      </button>
+      {open && <ul className="board-fold-tasks" id={id} role="list">{tasks.map(renderTask)}</ul>}
+    </div>
+  );
+}
+
 function BoardColumn({ milestone, phaseLabel, index, canManage, hasSiteManager, onAddTask, onCompleteTask, onOpenDocuments, onDropFiles }) {
   const { t, tv, formatDate } = useLocale();
   const meta = statusMeta(milestone.status);
   const tasks = milestone.tasks || [];
+  // Open tasks first; finished ones fold away. The count and progress below still use every task.
+  const { open: openTasks, recent, archived } = useMemo(() => splitTasks(tasks), [tasks]);
   const percent = percentOf(milestone);
   const headingId = `board-col-${index}`;
+  const renderTask = (task) => (
+    <BoardTask
+      key={task.taskid || task.taskname}
+      task={task}
+      milestone={milestone}
+      canManage={canManage}
+      onCompleteTask={onCompleteTask}
+      onOpenDocuments={onOpenDocuments}
+      onDropFiles={onDropFiles}
+    />
+  );
   // The backend rejects a task on a Construction milestone until the project has a Site Manager (same rule as MilestoneCard).
   const canAddTask = canManage && (milestone.phase === "Planning" || hasSiteManager);
   return (
@@ -99,19 +128,11 @@ function BoardColumn({ milestone, phaseLabel, index, canManage, hasSiteManager, 
       {tasks.length === 0 ? (
         <p className="board-empty">{t("ms.no_tasks")}</p>
       ) : (
-        <ul className="board-tasks" role="list" aria-labelledby={headingId}>
-          {tasks.map((task) => (
-            <BoardTask
-              key={task.taskid || task.taskname}
-              task={task}
-              milestone={milestone}
-              canManage={canManage}
-              onCompleteTask={onCompleteTask}
-              onOpenDocuments={onOpenDocuments}
-              onDropFiles={onDropFiles}
-            />
-          ))}
-        </ul>
+        <div className="board-tasks">
+          {openTasks.length > 0 && <ul className="board-open-tasks" role="list" aria-labelledby={headingId}>{openTasks.map(renderTask)}</ul>}
+          <TaskFold id={`${headingId}-completed`} label={t("tl.board.completed_fold", { count: recent.length })} tasks={recent} renderTask={renderTask} />
+          <TaskFold id={`${headingId}-archive`} label={t("tl.board.archive_fold", { count: archived.length })} tasks={archived} renderTask={renderTask} />
+        </div>
       )}
     </section>
   );

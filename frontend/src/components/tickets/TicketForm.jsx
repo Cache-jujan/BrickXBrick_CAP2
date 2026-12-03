@@ -30,6 +30,9 @@ const MAX_PHOTOS = 3;
 const PHOTO_TYPES = ["image/jpeg", "image/png"];
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 
+const FREE_TEXT_FIELDS = ["subject", "description", "materialType", "notInBomReason"];
+const SPECIAL_CHARS = /[<>/\\{}[\]|^`~$;=]/;
+
 const EMPTY_FORM = {
   projectID: "",
   ticketType: "Material Request",
@@ -51,7 +54,7 @@ const EMPTY_FORM = {
 // and no vendor; a Project Manager creates directly (straight to the
 // Purchaser) and sets the vendor and the approved budget. Only the PM gives a
 // budget (post-consultation fix, Nov 2026). The caller decides what happens on
-// success / cancel.
+// success / cancel.\
 //
 // onSuccess(ticket, { isPM }), called after the ticket is created.
 // onCancel(): called when the user backs out.
@@ -108,6 +111,7 @@ export function TicketForm({ onSuccess, onCancel, onClose }) {
   // acknowledged), so load the buyers for them: the Purchasers, plus the chosen
   // project's Site Manager (role "Site Manager"), whom the PM can assign a
   // Material Request to directly. Reloads when the project changes.
+
   useEffect(() => {
     if (!isPM) return undefined;
     let cancelled = false;
@@ -191,6 +195,11 @@ export function TicketForm({ onSuccess, onCancel, onClose }) {
   }
 
   function updateField(key, value) {
+    // [CHANGE #1] Reject typed/pasted special characters: keep the old value and show the error under the field.
+    if (FREE_TEXT_FIELDS.includes(key) && SPECIAL_CHARS.test(value)) {
+      setFieldErrors((prev) => ({ ...prev, [key]: t("tf.err_special_chars") }));
+      return;
+    }
     setForm((prev) => {
       const next = { ...prev, [key]: value };
       // Changing the project or ticket type invalidates the BOM selection.
@@ -425,6 +434,7 @@ export function TicketForm({ onSuccess, onCancel, onClose }) {
         placeholder={t("tf.description_ph")}
         value={form.description}
         maxLength={LIMITS.description}
+        error={fieldErrors.description /* [CHANGE #1] show the special-character error */}
         onChange={(e) => updateField("description", e.target.value)}
       />
 
