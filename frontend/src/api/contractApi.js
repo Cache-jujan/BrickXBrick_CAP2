@@ -30,8 +30,21 @@ export async function saveContract(projectId, fields, confirmDifference = false)
 }
 
 // GM. Records money received. payment = { kind, amount, receivedOn, referenceNo?, workDonePercent?, note? }
+// The reply is the contract payload plus recordedPaymentId (the new payment, for its proof).
 export async function recordPayment(projectId, payment) {
   const { data } = await apiClient.post(`/api/projects/${projectId}/contract/payments`, payment);
+  return data;
+}
+
+// GM. Attaches the proof of a payment (a photo or PDF of the deposit slip or transfer; JPG, PNG, WebP
+// or PDF, up to 10 MB) to a recorded payment. Added once: a wrong one means voiding the payment.
+// Returns the same payload as getContract. The proof's link comes back signed, as payments[].proofUrl.
+export async function uploadPaymentProof(projectId, paymentId, file) {
+  const fd = new FormData();
+  fd.append("proof", file);
+  const { data } = await apiClient.post(`/api/projects/${projectId}/contract/payments/${paymentId}/proof`, fd, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
   return data;
 }
 
