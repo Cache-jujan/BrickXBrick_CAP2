@@ -44,7 +44,7 @@ export default function CaptureScreen() {
   // The Purchaser's receipts wait on Turn In; a Site Manager has no such tab and goes to To Buy, where
   // the receipt shows as being read.
   const isSiteManager = getSession()?.user.role === "Site Manager";
-  const afterSnap = isSiteManager ? ("/" as Href) : ("/turn-in" as Href);
+  const afterSnap = isSiteManager ? ("/(tabs)" as Href) : ("/turn-in" as Href);
 
   // The Purchaser does not choose a project here. The receipt is scanned first and matched to the open
   // requests (in every project they can see) once it has been read.
