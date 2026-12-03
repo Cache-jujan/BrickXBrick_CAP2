@@ -47,4 +47,4 @@ ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
 
 ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_relatedentitytype_check;
 ALTER TABLE notifications ADD CONSTRAINT notifications_relatedentitytype_check
-  CHECK (relatedEntityType IN ('Milestone', 'Task', 'Expense', 'Project', 'Ticket', 'Checkin', 'User'));
+  CHECK (relatedEntityType IN ('Milestone', 'Task', 'Expense', 'Project', 'Ticket', 'Checkin', 'ReceiptScan', 'User'));
