@@ -23,7 +23,7 @@ export default function LoginScreen() {
   const { t } = useLocale();
   const keyboardOpen = useKeyboardOpen();
   const scrollRef = useRef<ScrollView>(null);
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
@@ -48,7 +48,7 @@ export default function LoginScreen() {
   const [focused, setFocused] = useState<"email" | "password" | null>(null);
 
   async function handleLogin() {
-    const nextMissing = { email: !email.trim(), password: !password };
+    const nextMissing = { email: !identifier.trim(), password: !password };
     setMissing(nextMissing);
     if (nextMissing.email || nextMissing.password) {
       setError(
@@ -63,7 +63,7 @@ export default function LoginScreen() {
     setError("");
     setSubmitting(true);
     try {
-      const session = await login(email, password);
+      const session = await login(identifier, password);
       // Anything queued while signed out or offline is sent now, not up to 15 s later.
       syncNow();
       // Terms of Use / Privacy Notice first if not yet accepted (app/terms.tsx).
@@ -123,19 +123,18 @@ export default function LoginScreen() {
         <Text style={styles.title}>{t("login.welcome")}</Text>
         <Text style={styles.subtitle}>{t("login.subtitle")}</Text>
 
-        <Text style={styles.label}>{t("login.email")}</Text>
-        <View style={[styles.field, focused === "email" && styles.fieldFocus, missing.email && !email.trim() && fieldErrorStyle]}>
+        <Text style={styles.label}>{t("login.identifier")}</Text>
+        <View style={[styles.field, focused === "email" && styles.fieldFocus, missing.email && !identifier.trim() && fieldErrorStyle]}>
           <Feather name="mail" size={18} color={COLORS.muted} style={styles.fieldIcon} />
           <TextInput
             autoCapitalize="none"
-            autoComplete="email"
+            autoComplete="username"
             autoCorrect={false}
-            keyboardType="email-address"
-            placeholder="you@gmail.com"
+            placeholder={t("login.identifier_ph")}
             placeholderTextColor={COLORS.muted}
             style={styles.fieldInput}
-            value={email}
-            onChangeText={setEmail}
+            value={identifier}
+            onChangeText={setIdentifier}
             onFocus={() => setFocused("email")}
             onBlur={() => setFocused(null)}
             returnKeyType="next"

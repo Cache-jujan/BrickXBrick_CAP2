@@ -103,7 +103,7 @@ async function login(over, passwordOk) {
 test("login: a deactivated account with a wrong password gets the generic message", async () => {
   const r = await login({ status: "Inactive" }, false);
   assert.equal(r.status, 401);
-  assert.equal(r.body.error, "Invalid email or password");
+  assert.equal(r.body.error, "Invalid email, username or password");
 });
 
 test("login: a deactivated account is told so only after the right password", async () => {

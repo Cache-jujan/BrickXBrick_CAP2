@@ -2,8 +2,9 @@ import { apiClient } from "./client";
 
 // POST /api/auth/login
 // Backend returns { token, user: { id, name, email, role }, redirectPath }
-export async function login(email, password) {
-  const { data } = await apiClient.post("/api/auth/login", { email, password });
+// identifier is an email address or a username.
+export async function login(identifier, password) {
+  const { data } = await apiClient.post("/api/auth/login", { identifier, password });
   return data;
 }
 

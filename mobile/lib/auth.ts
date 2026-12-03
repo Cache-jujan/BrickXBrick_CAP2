@@ -133,18 +133,19 @@ export function consumeSessionExpired() {
   return was;
 }
 
-export async function login(email: string, password: string): Promise<MobileSession> {
+// identifier is an email address or a username.
+export async function login(identifier: string, password: string): Promise<MobileSession> {
   // Signing in twice is harmless, so a dead reused connection is retried
   // instead of telling the user to check their internet.
   const response = await fetchWithRetry(`${API_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: email.trim(), password }),
+    body: JSON.stringify({ identifier: identifier.trim(), password }),
   });
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || "Unable to sign in. Check your email and password.");
+    throw new Error(data.error || "Unable to sign in. Check your email or username and your password.");
   }
 
   if (data.user?.role !== "Purchaser" && data.user?.role !== "Site Manager") {
