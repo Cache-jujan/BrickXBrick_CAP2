@@ -9,14 +9,16 @@ import { useLocale } from "../../i18n/LocaleProvider";
 import "./AuditTrail.css";
 
 const DATETIME_OPTIONS = { dateStyle: "medium", timeStyle: "short" };
-const PAGE = 25;
+const DEFAULT_PAGE = 25;
 
 /**
  * C6: the history table, read only. `load({ limit, offset })` returns { total, events }.
  * Pass `reloadKey` to refetch after a change (e.g. after the BOM is saved).
  * showProject adds a Project column (the all-projects Activity Log).
+ * pageSize is how many rows show at first and each time "Show more" is pressed (the project page uses a short one).
  */
-export function AuditTrail({ load, reloadKey = 0, showProject = false }) {
+export function AuditTrail({ load, reloadKey = 0, showProject = false, pageSize = DEFAULT_PAGE }) {
+  const PAGE = pageSize;
   const { t, formatDate } = useLocale();
   const [events, setEvents] = useState([]);
   const [total, setTotal] = useState(0);
@@ -34,7 +36,7 @@ export function AuditTrail({ load, reloadKey = 0, showProject = false }) {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the filters (load) or reloadKey change, not on a language change
-  }, [load, reloadKey]);
+  }, [load, reloadKey, PAGE]);
 
   const more = useCallback(async () => {
     setLoadingMore(true);
@@ -48,7 +50,7 @@ export function AuditTrail({ load, reloadKey = 0, showProject = false }) {
     } finally {
       setLoadingMore(false);
     }
-  }, [load, events.length, t]);
+  }, [load, events.length, t, PAGE]);
 
   if (loading) return <p className="dashboard-loading">{t("audit.loading")}</p>;
 

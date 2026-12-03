@@ -18,6 +18,9 @@ const TYPE_LABEL = {
   Task: "audit.type_task",
 };
 
+// A short list at first so the section stays compact; "Show more" adds the next rows.
+const PAGE_SIZE = 8;
+
 export function ProjectActivity({ projectId }) {
   const { t } = useLocale();
   const [entityType, setEntityType] = useState("");
@@ -37,7 +40,7 @@ export function ProjectActivity({ projectId }) {
           {TYPES.map((v) => <option key={v} value={v}>{t(TYPE_LABEL[v])}</option>)}
         </Field>
       </div>
-      <AuditTrail load={load} />
+      <AuditTrail load={load} pageSize={PAGE_SIZE} />
     </section>
   );
 }
