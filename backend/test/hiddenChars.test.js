@@ -67,3 +67,26 @@ test("a BOM file with hidden characters in item names is imported with them remo
   assert.deepEqual(names, ["RTL override gnp.exe", "Zerowidthspaces"]);
   for (const n of names) assert.doesNotMatch(n, /[​‮]/);
 });
+
+test("BOM import skips a row whose numbers are too big for the database instead of failing the whole save", async () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("BOM");
+  ws.getCell("A1").value = "PROJECT:";
+  ["SCOPE", "DESCRIPTION", "QUANTITY", "UNIT", "UNIT COST", "COST", "TOTAL"].forEach((h, i) => (ws.getCell(6, i + 1).value = h));
+  ws.getCell("A7").value = "STRUCTURAL";
+  const rows = [["Normal", 1, 10], ["Huge unit cost", 1, 1e15], ["Huge quantity", 1e12, 5], ["Big times big", 9e9, 9e9]];
+  rows.forEach(([d, q, c], i) => {
+    const r = 8 + i;
+    ws.getCell(r, 2).value = d; ws.getCell(r, 3).value = q; ws.getCell(r, 4).value = "pcs"; ws.getCell(r, 5).value = c;
+  });
+  const bom = await parseBomWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual(bom.sections.flatMap((s) => s.items.map((i) => i.description)), ["Normal"]);
+  assert.equal(bom.skippedRows.length, 3);
+  assert.match(bom.skippedRows[0].reason, /too large/);
+});
+
+test("BOM edit validation refuses a line whose quantity times unit cost overflows the cost column", () => {
+  assert.throws(() => validateBomPayload({
+    sections: [{ name: "A", laborMode: "none", items: [{ bomItemId: null, description: "x", quantity: 9e9, unit: "pcs", unitCost: 9e9 }] }],
+  }), /too large/);
+});

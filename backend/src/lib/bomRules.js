@@ -339,6 +339,9 @@ function validateBomPayload(body) {
       if (quantity !== null && quantity >= 1e10) fieldError(errors, `${ip}.quantity`, "Quantity is too large");
       if (unitCost === null || unitCost < 0) fieldError(errors, `${ip}.unitCost`, "Unit cost must be 0 or more");
       if (unitCost !== null && unitCost >= 1e10) fieldError(errors, `${ip}.unitCost`, "Unit cost is too large");
+      if (quantity !== null && unitCost !== null && quantity < 1e10 && unitCost < 1e10 && quantity * unitCost >= 1e13) {
+        fieldError(errors, `${ip}.unitCost`, "Quantity times unit cost is too large");
+      }
       return {
         bomItemId: typeof it?.bomItemId === "string" ? it.bomItemId : null,
         description,
