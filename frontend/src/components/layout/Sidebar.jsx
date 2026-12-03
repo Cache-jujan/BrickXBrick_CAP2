@@ -4,7 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { listTamperAlerts } from "../../api/blockchainApi";
 import {
   GridIcon, FolderIcon, UsersIcon, ChevronIcon, InboxIcon, WalletIcon, ReceiptPlusIcon,
-  BarChartIcon, ShieldAlertIcon, TicketIcon, PlusSquareIcon, ClipboardCheckIcon, GearIcon,
+  BarChartIcon, HistoryIcon, ShieldAlertIcon, TicketIcon, PlusSquareIcon, ClipboardCheckIcon, GearIcon,
 } from "./icons";
 import { useLocale } from "../../i18n/LocaleProvider";
 import { Avatar } from "../ui/Avatar";
@@ -24,6 +24,7 @@ const NAV_BY_ROLE = {
     { to: "/expenses", label: "nav.expenses", icon: WalletIcon, end: true },
     { to: "/expenses/new", label: "nav.submit_expense", icon: ReceiptPlusIcon, end: true },
     { to: "/reports", label: "nav.reports", icon: BarChartIcon },
+    { to: "/audit", label: "nav.activity_log", icon: HistoryIcon },
     { to: "/blockchain/alerts", label: "nav.tamper_alerts", icon: ShieldAlertIcon, alerts: "live" },
   ],
   "Project Manager": [

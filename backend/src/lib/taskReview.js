@@ -19,6 +19,7 @@ const { taskReviewNotice } = require("./taskProgress");
 const { assertProjectNotTerminated } = require("./projectHold");
 const { isUUID } = require("./uuid");
 const { LIMITS, text } = require("./inputRules");
+const { recordAudit } = require("./audit");
 
 const MAX_FLAGS = 3;
 const MAX_BULK = 50;
@@ -144,7 +145,15 @@ async function reviewSubmission(client, { logId, decision, reason, actor }, deps
     }
   }
 
-  // TODO(C6): write an audit row for every review decision (who, what, when) once C6 is merged.
+  // Audit trail: every review decision (who, what, why), saved with the decision itself.
+  await recordAudit(client, {
+    actor, projectId: log.projectid,
+    action: decision === "Acknowledge" ? "task_progress_acknowledged" : "task_progress_flagged",
+    entityType: "Task", entityId: updatedLog.taskid,
+    field: "reviewStatus", oldValue: "Pending Review", newValue: updatedLog.reviewstatus,
+    reason: decision === "Flag" ? cleanReason : null,
+    details: { taskName: log.taskname, logId, escalated, byGeneralManager: actor.role === GM && escalatedBefore },
+  });
 
   // Tell the Site Manager the outcome, in the same transaction: no notice for a review that didn't happen.
   const notice = taskReviewNotice({ decision, taskName: log.taskname, reason: cleanReason });

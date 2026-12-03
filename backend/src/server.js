@@ -23,6 +23,7 @@ const projectRoutes = require("./routes/projects");
 const projectTemplateRoutes = require("./routes/projectTemplates");
 const checkinRoutes = require("./routes/checkins");
 const bomRoutes = require("./routes/bom");
+const auditRoutes = require("./routes/audit");
 const contractRoutes = require("./routes/contract");
 const contractIntakeRoutes = require("./routes/contractIntake");
 const receiptRoutes = require("./routes/receipts");
@@ -91,6 +92,7 @@ app.use("/api/legal", legalRoutes);               // Terms of Use + Privacy Noti
 app.use("/api/admin/users", adminUsers);          // F1 account management
 app.use("/api/admin/vendors", adminVendors);      // Vendor Master List CRUD
 app.use("/api/projects/:projectId/bom", bomRoutes); // F2 bill of materials
+app.use("/api/projects/:projectId/audit", auditRoutes.projectRouter); // C6 history of one project
 app.use("/api/contract-intake", contractIntakeRoutes); // F2 start a new project from a signed contract
 app.use("/api/projects/:projectId/contract", contractRoutes); // F2 contract + client payments
 app.use("/api/projects", projectRoutes);          // F2 projects
@@ -109,6 +111,7 @@ app.use("/api/blockchain", blockchainRoutes);     // F12 audit trail
 app.use("/api/reports", reportRoutes);            // F11 financial analytics
 
 app.use("/api/notifications", notificationRoutes); // notifications
+app.use("/api/audit", auditRoutes.allRouter);   // C6 Activity Log (General Manager)
 
 // D-09: malformed input (bad UUID, bad date) was never validated before
 // hitting Postgres, so it bubbled up here as a raw driver error, 500s with

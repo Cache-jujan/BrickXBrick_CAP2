@@ -482,3 +482,36 @@
   }
 }
 .bom-empty > p:last-child { margin-bottom: 0; }
+
+/* C6: History section (who changed what on this BOM) */
+.bom-history {
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+.bom-history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3) 0;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-ink);
+  cursor: pointer;
+  text-align: left;
+}
+.bom-history-toggle h2 {
+  font-size: var(--text-base);
+  font-weight: 650;
+  margin: 0;
+}
+.bom-history-toggle:focus-visible {
+  outline: 2px solid var(--color-brick);
+  outline-offset: 2px;
+}
+.bom-history-sub {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  margin: var(--space-3) 0 var(--space-4);
+}

@@ -42,6 +42,7 @@ const { findOpenItems, notifyProjectCompleted } = require("../lib/projectComplet
 const { notifyRemovedManager } = require("../lib/managerChangeNotice");      
 const { LIMITS, InputError, text, amount } = require("../lib/inputRules");
 const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit } = require("../lib/audit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -501,6 +502,15 @@ router.patch("/:id", requireRole("General Manager"), async (req, res) => {
         ]
       );
       const row = result.rows[0];
+
+      // Audit trail: a changed budget keeps the value before and who changed it.
+      if (Math.abs(Number(fields.budget) - Number(existing.budget)) > 0.005) {
+        await recordAudit(client, {
+          actor: req.user, projectId: existing.projectid, action: "project_budget_changed", entityType: "Project",
+          entityId: existing.projectid, field: "budget", oldValue: Number(existing.budget), newValue: Number(fields.budget),
+          details: { source: "Project details", project: existing.name },
+        });
+      }
 
       if (pmChanged) {
         await notifyProject(client, {

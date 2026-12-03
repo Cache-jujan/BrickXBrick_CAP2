@@ -14,6 +14,18 @@ const {
   loadRoleUsage, validateRoleLimits, saveRoleLimits, roleFull, lockRole, LimitInputError,
 } = require("../lib/roleLimits");
 const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit } = require("../lib/audit");
+
+/** Audit rows for an account change: one for the role, one for the status, whichever changed. */
+async function auditAccountChange(client, actor, before, after) {
+  const base = { actor, entityType: "User", entityId: before.userid, details: { name: before.name, email: before.email } };
+  if (after.role !== before.role) {
+    await recordAudit(client, { ...base, action: "user_role_changed", field: "role", oldValue: before.role, newValue: after.role });
+  }
+  if (after.status !== before.status) {
+    await recordAudit(client, { ...base, action: "user_status_changed", field: "status", oldValue: before.status, newValue: after.status });
+  }
+}
 // Only Gmail addresses are accepted here: 6 to 30 letters, digits or dots before @gmail.com.
 const GMAIL_RE = /^[a-z0-9.]{6,30}@gmail\.com$/;
 const EMAIL_TAKEN_MESSAGE = "An account with this email already exists.";
@@ -103,7 +115,12 @@ router.post("/", async (req, res) => {
          RETURNING userID, name, email, role, status`,
         [name, email, authUserId, role]
       );
-      return result.rows[0];
+      const account = result.rows[0];
+      await recordAudit(client, {
+        actor: req.user, action: "user_created", entityType: "User", entityId: account.userid,
+        field: "role", newValue: role, details: { name, email },
+      });
+      return account;
     });
     res.status(201).json(created);
   } catch (err) {
@@ -197,11 +214,11 @@ router.patch("/:id", async (req, res) => {
     // inactive account comes back. Nothing here ever removes an existing account.
     const reactivating = status === "Active" && user.status !== "Active";
     const takesAPlace = (user.status === "Active" && roleChanges) || reactivating;
-    let result;
-    if (takesAPlace) {
-      const targetRole = role || user.role;
-      result = await withTransaction(async (client) => {
-        const run = (sql, params) => client.query(sql, params);
+    // The change and its audit row are saved in one transaction.
+    const result = await withTransaction(async (client) => {
+      const run = (sql, params) => client.query(sql, params);
+      if (takesAPlace) {
+        const targetRole = role || user.role;
         await lockRole(client, targetRole);
         const full = await roleFull(run, targetRole, user.userid);
         if (full) {
@@ -209,11 +226,11 @@ router.patch("/:id", async (req, res) => {
           err.roleFull = full;
           throw err;
         }
-        return save(run);
-      });
-    } else {
-      result = await save(query);
-    }
+      }
+      const saved = await save(run);
+      await auditAccountChange(client, req.user, user, saved.rows[0]);
+      return saved;
+    });
     res.json(result.rows[0]);
   } catch (err) {
     if (err.roleFull) return res.status(409).json(err.roleFull);
@@ -234,11 +251,15 @@ router.post("/:id/deactivate", async (req, res) => {
       const conflict = await openWorkConflict(user);
       if (conflict) return res.status(409).json(conflict);
     }
-    const result = await query(
-      `UPDATE Users SET status = 'Inactive' WHERE userID = $1
-       RETURNING userID, status`,
-      [req.params.id]
-    );
+    const result = await withTransaction(async (client) => {
+      const saved = await client.query(
+        `UPDATE Users SET status = 'Inactive' WHERE userID = $1
+         RETURNING userID, status`,
+        [req.params.id]
+      );
+      await auditAccountChange(client, req.user, user, { role: user.role, status: saved.rows[0].status });
+      return saved;
+    });
     res.json(result.rows[0]);
   } catch (err) {
     console.error("Request failed:", err);

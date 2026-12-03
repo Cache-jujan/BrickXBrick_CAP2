@@ -21,6 +21,8 @@ const {
   round2,
 } = require("../lib/bomRules");
 const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit, recordAudits, diffFields } = require("../lib/audit");
+const { bomChangeEvents, bomImportEvent } = require("../lib/bomAudit");
 
 const router = express.Router({ mergeParams: true });
 router.use(requireAuth);
@@ -340,11 +342,19 @@ router.post("/import", requireRole(GM), (req, res, next) => {
         statedTotal: parsed.statedTotal,
         replaceSource: true,
       });
+      const before = await loadSections(client, bom.bomid);
       await deleteAllSections(client, bom.bomid);
       for (const [si, s] of parsed.sections.entries()) {
         const sectionId = await insertSection(client, bom.bomid, s, si + 1);
         for (const [ii, it] of s.items.entries()) await insertItem(client, sectionId, it, ii + 1);
       }
+      // Audit trail: the old and new total and the file, in the same transaction.
+      await recordAudit(
+        client,
+        bomImportEvent(before, parsed.sections, fileName, {
+          actor: req.user, projectId: project.projectid, entityId: bom.bomid,
+        })
+      );
       await touch(client, bom.bomid, req.user.id);
       return buildResponse(client, project);
     });
@@ -452,6 +462,20 @@ router.put("/", requireRole(GM), async (req, res) => {
           [bom.bomid, escalation.escalationRate ?? null, escalation.escalationNote !== undefined, escalation.escalationNote ?? null]
         );
       }
+      // Audit trail: every changed cost, quantity, labour and category, with the value before.
+      const auditBase = { actor: req.user, projectId: project.projectid };
+      const events = bomChangeEvents(existing, sections, auditBase);
+      if (escalation) {
+        events.push(
+          ...diffFields(
+            { escalationRate: bom.escalationrate, escalationNote: bom.escalationnote },
+            { escalationRate: escalation.escalationRate, escalationNote: escalation.escalationNote },
+            ["escalationRate", "escalationNote"],
+            { ...auditBase, action: "bom_escalation_changed", entityType: "Bom", entityId: bom.bomid }
+          )
+        );
+      }
+      await recordAudits(client, events);
       await touch(client, bom.bomid, req.user.id);
       return buildResponse(client, project);
     });
@@ -514,6 +538,19 @@ router.patch("/approve", requireRole(GM), async (req, res) => {
           budget,
         ]);
       }
+      // Audit trail: who approved, whom the client agreed with, and the budget this set.
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "bom_approved", entityType: "Bom", entityId: bom.bomid,
+        field: "status", oldValue: bom.status, newValue: "Approved",
+        details: { clientAgreedOn, clientAgreedBy, agreementRef, total: bomTotals(sections).total, confirmedWarnings: warnings.length > 0 },
+      });
+      if (round2(previousBudget) !== budget) {
+        await recordAudit(client, {
+          actor: req.user, projectId: project.projectid, action: "project_budget_changed", entityType: "Project",
+          entityId: project.projectid, field: "budget", oldValue: previousBudget, newValue: budget,
+          details: { source: "BOM approval" },
+        });
+      }
       await notifyProject(client, {
         recipientId: project.projectmanagerid,
         type: "BOMApproved",
@@ -549,6 +586,11 @@ router.patch("/reopen", requireRole(GM), async (req, res) => {
           WHERE bomid = $1::uuid`,
         [bom.bomid, req.user.id, reason]
       );
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "bom_reopened", entityType: "Bom", entityId: bom.bomid,
+        field: "status", oldValue: "Approved", newValue: "Draft", reason,
+        details: { clientAgreedBy: bom.clientagreedby, agreementRef: bom.agreementref },
+      });
       await notifyProject(client, {
         recipientId: project.projectmanagerid,
         type: "BOMReopened",
@@ -572,6 +614,11 @@ router.delete("/", requireRole(GM), async (req, res) => {
       const bom = await loadBomRow(client, project.projectid, { lock: true });
       if (!bom) throw httpError(404, "This project has no BOM");
       if (bom.status === "Approved") throw httpError(409, "Reopen the approved BOM before removing it");
+      const removed = await loadSections(client, bom.bomid);
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "bom_removed", entityType: "Bom", entityId: bom.bomid,
+        field: "total", oldValue: bomTotals(removed).total, details: { fileName: bom.sourcefilename },
+      });
       await deleteAllSections(client, bom.bomid);
       await client.query(`DELETE FROM boms WHERE bomid = $1::uuid`, [bom.bomid]);
     });

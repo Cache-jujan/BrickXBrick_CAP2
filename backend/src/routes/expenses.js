@@ -26,6 +26,7 @@ const { assertProjectNotTerminated } = require("../lib/projectHold");
 const { screenOrFlag } = require("../lib/screenExpense");
 const { canonicalizeExpenseV2, submitHashWithTimeout } = require("../lib/blockchainService");
 const { LIMITS, text, amount: cleanAmount } = require("../lib/inputRules");
+const { recordAudit } = require("../lib/audit");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -494,6 +495,11 @@ router.patch("/:id/approve", requireRole("Project Manager", "General Manager"), 
                 "UPDATE FraudFlags SET resolution = 'Approved', reviewedBy = $1, resolvedAt = NOW() WHERE expenseID = $2 AND resolution = 'Pending'",
                 [req.user.id, req.params.id]
             );
+            await recordAudit(client, {
+                actor: req.user, projectId: expense.projectid, action: "expense_approved", entityType: "Expense",
+                entityId: req.params.id, field: "status", oldValue: "Pending", newValue: "Approved",
+                details: { vendor: expense.vendorname, amount: Number(expense.amount) },
+            });
             if (expense.submittedby !== req.user.id) {
                 await client.query(
                     `INSERT INTO notifications (recipientId, type, relatedEntityType, relatedEntityId, message)
@@ -580,6 +586,11 @@ router.patch("/:id/reject", requireRole("Project Manager", "General Manager"), a
                 "UPDATE FraudFlags SET resolution = 'Rejected', reviewedBy = $1, resolvedAt = NOW() WHERE expenseID = $2 AND resolution = 'Pending'",
                 [req.user.id, req.params.id]
             );
+            await recordAudit(client, {
+                actor: req.user, projectId: expense.projectid, action: "expense_rejected", entityType: "Expense",
+                entityId: req.params.id, field: "status", oldValue: "Pending", newValue: "Rejected", reason: reason.trim(),
+                details: { vendor: expense.vendorname, amount: Number(expense.amount) },
+            });
             await client.query(
                 `INSERT INTO notifications (recipientId, type, relatedEntityType, relatedEntityId, message)
                  VALUES ($1, 'ExpenseRejected', 'Expense', $2, $3)`,

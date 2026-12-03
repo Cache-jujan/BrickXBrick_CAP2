@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getBom, importBom, saveBom, approveBom, reopenBom, deleteBom } from "../../api/bomApi";
 import { getProject } from "../../api/projectsApi";
+import { getProjectAudit } from "../../api/auditApi";
 import { extractErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
 import { Badge } from "../../components/ui/Badge";
@@ -11,6 +12,7 @@ import { Field } from "../../components/ui/Field";
 import { BackLink } from "../../components/ui/BackLink";
 import { BudgetJustification } from "../../components/bom/BudgetJustification";
 import { BomDropZone } from "../../components/bom/BomDropZone";
+import { AuditTrail } from "../../components/audit/AuditTrail";
 import { COST_CATEGORIES, DEFAULT_COST_CATEGORY, MAX_ESCALATION_PCT } from "../../utils/costCategories";
 import { useLocale } from "../../i18n/LocaleProvider";
 import { formatAmountInput, parseAmountInput } from "../../utils/amountInput";
@@ -151,6 +153,15 @@ export function BomPage() {
   const [accessDenied, setAccessDenied] = useState(false);
 
   const [busy, setBusy] = useState(""); // "import" | "save" | "approve" | "reopen" | "delete"
+  // C6: the History section. Opened on request; refetched after each save, approve, reopen or remove.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTick, setHistoryTick] = useState(0);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) setHistoryTick((n) => n + 1);
+    wasBusy.current = Boolean(busy);
+  }, [busy]);
+  const loadHistory = useCallback((paging) => getProjectAudit(id, { entityType: "Bom,BomItem,BomSection,Project", ...paging }), [id]);
   const [actionError, setActionError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [importReport, setImportReport] = useState(null);
@@ -817,6 +828,26 @@ export function BomPage() {
             </div>
           )}
         </>
+      )}
+
+      {bom && (
+        <section className="bom-history" aria-labelledby="bom-history-title">
+          <button
+            type="button"
+            className="bom-history-toggle"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <h2 id="bom-history-title">{t("bom.history_title")}</h2>
+            <span aria-hidden="true">{historyOpen ? "−" : "+"}</span>
+          </button>
+          {historyOpen && (
+            <>
+              <p className="bom-history-sub">{t("bom.history_sub")}</p>
+              <AuditTrail load={loadHistory} reloadKey={historyTick} />
+            </>
+          )}
+        </section>
       )}
 
       {editing && dirty && (

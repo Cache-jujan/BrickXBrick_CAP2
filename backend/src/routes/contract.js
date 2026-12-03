@@ -38,6 +38,13 @@ const {
   peso,
 } = require("../lib/contractRules");
 const { GENERIC_ERROR_MESSAGE } = require("../lib/errorMessages");
+const { recordAudit, recordAudits, diffFields } = require("../lib/audit");
+
+// The contract values whose history is kept (who changed the amount, the dates, the terms).
+const CONTRACT_AUDIT_FIELDS = [
+  "contractRef", "contractDate", "ownerName", "contractorName", "contractAmount",
+  "downPaymentPercent", "retentionPercent", "durationWorkingDays", "warrantyMonths",
+];
 
 const router = express.Router({ mergeParams: true });
 router.use(requireAuth);
@@ -290,7 +297,7 @@ router.put("/", requireRole(GM), async (req, res) => {
         throw err;
       }
 
-      await client.query(
+      const saved = await client.query(
         `INSERT INTO projectcontracts
            (projectid, contractref, contractdate, ownername, contractorname, contractorrep, contractoraddress,
             scope, sitelocation, contractamount, downpaymentpercent, retentionpercent,
@@ -306,7 +313,8 @@ router.put("/", requireRole(GM), async (req, res) => {
            retentionpercent = EXCLUDED.retentionpercent, durationworkingdays = EXCLUDED.durationworkingdays,
            warrantymonths = EXCLUDED.warrantymonths,
            sourcefilename = COALESCE(EXCLUDED.sourcefilename, projectcontracts.sourcefilename),
-           updatedby = $16::uuid, updatedat = NOW()`,
+           updatedby = $16::uuid, updatedat = NOW()
+       RETURNING contractid`,
         [
           project.projectid,
           value.contractRef,
@@ -326,6 +334,20 @@ router.put("/", requireRole(GM), async (req, res) => {
           req.user.id,
         ]
       );
+      // Audit trail: a new contract is one row; a changed one keeps each old and new value.
+      const contractId = saved.rows[0].contractid;
+      const base = { actor: req.user, projectId: project.projectid, entityType: "Contract", entityId: contractId };
+      if (!existing) {
+        await recordAudit(client, {
+          ...base, action: "contract_created", field: "contractAmount", newValue: value.contractAmount,
+          details: { contractRef: value.contractRef, contractorName: value.contractorName, fileName: value.sourceFileName },
+        });
+      } else {
+        await recordAudits(
+          client,
+          diffFields(existing, value, CONTRACT_AUDIT_FIELDS, { ...base, action: "contract_updated" })
+        );
+      }
       return buildPayload(client, project, req.user);
     });
     res.json(payload);
@@ -357,12 +379,18 @@ router.post("/payments", requireRole(GM), async (req, res) => {
         workDonePercent = (await loadFigures(client, project.projectid)).workDonePercent;
       }
 
-      await client.query(
+      const recorded = await client.query(
         `INSERT INTO clientpayments
            (contractid, projectid, kind, amount, receivedon, referenceno, workdonepercent, note, recordedby)
-         VALUES ($1::uuid, $2::uuid, $3, $4::numeric, $5::date, $6, $7::numeric, $8, $9::uuid)`,
+         VALUES ($1::uuid, $2::uuid, $3, $4::numeric, $5::date, $6, $7::numeric, $8, $9::uuid)
+         RETURNING paymentid`,
         [contract.contractId, project.projectid, value.kind, value.amount, value.receivedOn, value.referenceNo, workDonePercent, value.note, req.user.id]
       );
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "payment_recorded", entityType: "Payment",
+        entityId: recorded.rows[0].paymentid, field: "amount", newValue: value.amount,
+        details: { kind: value.kind, receivedOn: value.receivedOn, referenceNo: value.referenceNo },
+      });
       return buildPayload(client, project, req.user);
     });
     res.status(201).json(payload);
@@ -386,7 +414,7 @@ router.patch("/payments/:paymentId/void", requireRole(GM), async (req, res) => {
     const payload = await withTransaction(async (client) => {
       const project = await loadProject(client, req.params.projectId, { lock: true });
       const found = await client.query(
-        `SELECT voidedat FROM clientpayments WHERE paymentid = $1::uuid AND projectid = $2::uuid FOR UPDATE`,
+        `SELECT voidedat, amount::text AS amount, kind FROM clientpayments WHERE paymentid = $1::uuid AND projectid = $2::uuid FOR UPDATE`,
         [req.params.paymentId, project.projectid]
       );
       if (found.rowCount === 0) throw httpError(404, "Payment not found");
@@ -396,6 +424,11 @@ router.patch("/payments/:paymentId/void", requireRole(GM), async (req, res) => {
         `UPDATE clientpayments SET voidedat = NOW(), voidedby = $2::uuid, voidreason = $3 WHERE paymentid = $1::uuid`,
         [req.params.paymentId, req.user.id, reason]
       );
+      await recordAudit(client, {
+        actor: req.user, projectId: project.projectid, action: "payment_voided", entityType: "Payment",
+        entityId: req.params.paymentId, field: "status", oldValue: "Recorded", newValue: "Voided", reason,
+        details: { amount: Number(found.rows[0].amount), kind: found.rows[0].kind },
+      });
       return buildPayload(client, project, req.user);
     });
     res.json(payload);

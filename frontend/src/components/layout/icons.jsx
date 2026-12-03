@@ -220,6 +220,16 @@ export function BarChartIcon() {
   );
 }
 
+/** Activity log: a clock with a back arrow. */
+export function HistoryIcon() {
+  return (
+    <NavSvg>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5" />
+      <path d="M3.5 4v4.5H8M12 7.5V12l3 2" />
+    </NavSvg>
+  );
+}
+
 /** Tamper alerts: a shield with an alert mark. */
 export function ShieldAlertIcon() {
   return (
