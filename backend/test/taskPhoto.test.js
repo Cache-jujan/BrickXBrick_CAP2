@@ -40,7 +40,7 @@ stub("../src/lib/r2", {
 const tasksRouter = require("../src/routes/tasks");
 const { taskPhotoExists } = require("../src/lib/taskProgress");
 
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const { JPEG } = require("./helpers/realFiles");
 
 async function upload(taskId, { type = "image/jpeg", bytes = JPEG, withFile = true } = {}) {
   const app = express();

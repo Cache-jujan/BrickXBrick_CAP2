@@ -7,12 +7,13 @@ const { requireAuth } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
 const { recalcMilestoneProgress } = require("../lib/milestoneProgress");
 const { uploadBuffer, putObject } = require("../lib/r2");
-const { hasValidMagicBytes } = require("../lib/photoValidation");
+const { inspectUpload } = require("../lib/fileSafety");
 const { isUUID } = require("../lib/uuid");
 const { LIMITS, text } = require("../lib/inputRules");
 const {
     MAX_DOCUMENT_BYTES,
     MAX_DOCUMENTS_PER_TASK,
+    ALLOWED_DOCUMENT_TYPES,
     validateDocumentFile,
     sanitizeFileName,
     sha256Hex,
@@ -94,7 +95,7 @@ const upload = multer({
 });
 
 // Same four checks, same messages, for every route that accepts a task photo.
-function assertEvidencePhoto(file) {
+async function assertEvidencePhoto(file) {
     const fail = (message) => {
         const err = new Error(message);
         err.status = 400;
@@ -102,9 +103,10 @@ function assertEvidencePhoto(file) {
     };
     if (!file) fail("photo is required to submit task completion");
     if (!ALLOWED_PHOTO_TYPES.includes(file.mimetype)) fail("photo must be JPEG or PNG");
-    if (!hasValidMagicBytes(file.buffer, file.mimetype)) {
-        fail("photo content does not match a valid JPEG or PNG file");
-    }
+    // Check the real structure and keep only the cleaned copy: nothing hidden behind the picture is stored.
+    const safe = await inspectUpload(file.buffer, file.mimetype, ALLOWED_PHOTO_TYPES);
+    file.buffer = safe.buffer;
+    file.mimetype = safe.mimetype;
 }
 
 // POST /:id/photo, F10: store ONE task photo and return its URL, nothing else.
@@ -117,7 +119,7 @@ function assertEvidencePhoto(file) {
 // Response 201: { photoUrl }
 router.post("/:id/photo", requireRole("Site Manager"), upload.single("photo"), async (req, res, next) => {
     try {
-        assertEvidencePhoto(req.file);
+        await assertEvidencePhoto(req.file);
 
         const task = await getTaskForUser(req.user, req.params.id);
         await assertProjectNotTerminated(query, { milestoneId: task.milestoneid });
@@ -165,7 +167,7 @@ router.post("/:id/progress", requireRole("Site Manager"), upload.single("photo")
             err.status = 400;
             throw err;
         }
-        assertEvidencePhoto(req.file);
+        await assertEvidencePhoto(req.file);
 
         // Task, ownership, idempotency and Completed checks, the R2 upload and
         // the Pending Review insert all live in lib/taskProgress.js, which the
@@ -558,7 +560,11 @@ router.post("/:id/documents", requireRole("General Manager", "Project Manager"),
         assertPlanningTask(task);
         assertDocumentsEditable(task);
 
-        const { contentType, ext } = validateDocumentFile(req.file);
+        validateDocumentFile(req.file);
+        // Real structure check; PDFs with scripts or embedded files are refused, images lose anything hidden in them.
+        const safe = await inspectUpload(req.file.buffer, req.file.mimetype, ALLOWED_DOCUMENT_TYPES);
+        req.file.buffer = safe.buffer;
+        const { mimetype: contentType, ext } = safe;
 
         const count = await query(
             "SELECT COUNT(*) AS n FROM task_documents WHERE taskId = $1 AND deletedAt IS NULL",

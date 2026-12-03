@@ -15,7 +15,7 @@ const { query } = require("../lib/db");
 const { requireAuth } = require("../middleware/auth");
 const { requireRole } = require("../middleware/requireRole");
 const { uploadBuffer } = require("../lib/r2");
-const { hasValidMagicBytes } = require("../lib/photoValidation");
+const { inspectUpload } = require("../lib/fileSafety");
 const { isUUID } = require("../lib/uuid");
 const { isIsoDate } = require("../lib/projectRules");
 const {
@@ -73,8 +73,11 @@ router.post("/photo", requireRole("Site Manager"), receivePhoto, async (req, res
     const file = req.file;
     if (!file) throw new CheckinError(400, "MISSING_PHOTO", "photo is required");
     if (!ALLOWED_PHOTO_TYPES.includes(file.mimetype)) throw new CheckinError(400, "MISSING_PHOTO", "photo must be JPEG or PNG");
-    if (!hasValidMagicBytes(file.buffer, file.mimetype)) {
-      throw new CheckinError(400, "MISSING_PHOTO", "photo content does not match a valid JPEG or PNG file");
+    let safe;
+    try {
+      safe = await inspectUpload(file.buffer, file.mimetype, ALLOWED_PHOTO_TYPES);
+    } catch (err) {
+      throw new CheckinError(400, "MISSING_PHOTO", err.message);
     }
 
     const project = await query("SELECT status, siteManagerId FROM projects WHERE projectId = $1", [projectId]);
@@ -86,7 +89,7 @@ router.post("/photo", requireRole("Site Manager"), receivePhoto, async (req, res
       throw new CheckinError(409, "PROJECT_NOT_ACTIVE", "Check-ins can only be made on an Active project");
     }
 
-    const photoUrl = await uploadBuffer(file.buffer, { contentType: file.mimetype, keyPrefix: `checkins/${projectId}` });
+    const photoUrl = await uploadBuffer(safe.buffer, { contentType: safe.mimetype, keyPrefix: `checkins/${projectId}` });
     res.status(201).json({ photoUrl });
   } catch (err) {
     next(err);

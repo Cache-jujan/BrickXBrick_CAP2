@@ -425,7 +425,9 @@ router.post("/payments/:paymentId/proof", requireRole(GM), (req, res, next) => {
   try {
     if (!UUID_RE.test(String(req.params.paymentId))) throw httpError(404, "Payment not found");
     if (!req.file) throw httpError(400, 'Attach the proof in the "proof" field');
-    checkProofFile(req.file);
+    const safeProof = await checkProofFile(req.file);
+    req.file.buffer = safeProof.buffer;
+    req.file.mimetype = safeProof.mimetype;
 
     const payload = await withTransaction(async (client) => {
       const project = await loadProject(client, req.params.projectId, { lock: true });

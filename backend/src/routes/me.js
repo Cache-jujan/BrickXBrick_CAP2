@@ -7,7 +7,8 @@ const { supabaseAdmin } = require("../lib/supabaseAdmin");
 const { USERNAME_RE, orgName } = require("../lib/displayName");
 const { requireAuth } = require("../middleware/auth");
 const { uploadBuffer } = require("../lib/r2");
-const { AVATAR_MAX_BYTES, sniffImageType } = require("../lib/avatar");
+const { AVATAR_MAX_BYTES } = require("../lib/avatar");
+const { inspectUpload } = require("../lib/fileSafety");
 const { brokenPasswordRules, PASSWORD_RULES_MESSAGE } = require("../lib/passwordRules");
 const { LOCKOUT_MINUTES, recordFailedAttempt } = require("../lib/loginLockout");
 
@@ -111,10 +112,15 @@ router.post("/change-password", async (req, res, next) => {
 router.post("/avatar", receiveAvatar, async (req, res, next) => {
   const file = req.file;
   if (!file) return res.status(400).json({ error: "Choose a picture to upload." });
-  const type = sniffImageType(file.buffer);
-  if (!type) return res.status(400).json({ error: "The picture must be a JPEG or PNG image." });
+  let safe;
   try {
-    const avatarUrl = await uploadBuffer(file.buffer, { contentType: type, keyPrefix: `avatars/${req.user.id}` });
+    safe = await inspectUpload(file.buffer, file.mimetype, ["image/jpeg", "image/png"]);
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: "The picture must be a JPEG or PNG image." });
+    return next(err);
+  }
+  try {
+    const avatarUrl = await uploadBuffer(safe.buffer, { contentType: safe.mimetype, keyPrefix: `avatars/${req.user.id}` });
     await query(`UPDATE users SET avatarurl = $1 WHERE userid = $2`, [avatarUrl, req.user.id]);
     res.json({ avatarUrl });
   } catch (err) {

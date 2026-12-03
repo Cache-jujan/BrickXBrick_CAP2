@@ -18,9 +18,7 @@ const SM = "44444444-4444-4444-8444-444444444444";
 const TASK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DOC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(64, 1)]);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 2)]);
-const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32, 3)]);
+const { PDF, PNG, JPEG: JPG } = require("./helpers/realFiles");
 
 const state = {
   me: null,

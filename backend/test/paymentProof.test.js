@@ -86,9 +86,7 @@ const deletes = () => sent.filter((c) => c.constructor.name === "DeleteObjectCom
 const contractRouter = require("../src/routes/contract");
 
 // Real file headers: the route checks the bytes, not just the declared type.
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]), Buffer.alloc(200, 1)]);
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n");
+const { JPEG, PNG, PDF } = require("./helpers/realFiles");
 
 function reset(overrides = {}) {
   world.me = GM;
@@ -160,8 +158,30 @@ test("a file whose bytes do not match its type (a renamed text file) is refused"
   reset();
   const res = await upload({ buffer: Buffer.from("<html>not a picture</html>"), type: "image/jpeg", name: "slip.jpg" });
   assert.equal(res.status, 400);
-  assert.match(res.body.error, /contents don't match/);
+  assert.match(res.body.error, /not a real/);
   assert.equal(puts().length, 0);
+});
+
+test("a PDF with JavaScript is refused and never reaches storage", async () => {
+  reset();
+  const { PDFDocument, PDFName, PDFString } = require("pdf-lib");
+  const doc = await PDFDocument.create();
+  doc.addPage([100, 100]);
+  doc.catalog.set(PDFName.of("OpenAction"), doc.context.register(doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") })));
+  const res = await upload({ buffer: Buffer.from(await doc.save()), type: "application/pdf", name: "slip.pdf" });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error, /scripts, embedded files or auto-run/);
+  assert.equal(puts().length, 0);
+  assert.equal(world.updates.length, 0);
+});
+
+test("data hidden behind a photo is cut off before it is stored", async () => {
+  reset();
+  const hidden = Buffer.from("<script>alert(document.cookie)</script>");
+  const res = await upload({ buffer: Buffer.concat([JPEG, hidden]) });
+  assert.equal(res.status, 201);
+  assert.equal(puts().length, 1);
+  assert.equal(puts()[0].input.Body.includes(hidden), false);
 });
 
 test("a file over 10 MB is refused and never reaches storage", async () => {

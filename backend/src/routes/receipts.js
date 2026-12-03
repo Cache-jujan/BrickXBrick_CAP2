@@ -18,7 +18,7 @@ const { query } = require("../lib/db");
 const rateLimit = require("express-rate-limit");
 const { storeReceiptImage, deleteReceiptImage, isAllowedMime, MAX_RECEIPT_BYTES } = require("../lib/receiptStorage");
 const { preparePdfForOcr } = require("../lib/pdfReceipt");
-const { hasValidReceiptSignature } = require("../lib/photoValidation");
+const { inspectUpload } = require("../lib/fileSafety");
 const { buildScanDraft } = require("../lib/scanDraft");
 const { NotAReceiptError } = require("../lib/receiptOcr");
 const { createReceiptScans, parseContext } = require("../lib/receiptScans");
@@ -84,18 +84,25 @@ async function bytesForOcr(file) {
   return (await preparePdfForOcr(file.buffer)).buffer;
 }
 
-function requireFile(req) {
+async function requireFile(req) {
   if (!req.file) {
     const err = new Error("No file uploaded — send one file under the form field name 'file'");
     err.status = 400;
     throw err;
   }
-  // The declared type is only a claim: the file's own bytes must be a JPEG, PNG, WebP or PDF.
-  if (!hasValidReceiptSignature(req.file.buffer, req.file.mimetype)) {
-    const err = new Error("That file isn't a real JPEG, PNG, WebP photo or PDF. Upload a photo or PDF of the receipt.");
-    err.status = 400;
+  // The declared type is only a claim: the file's own bytes must be a JPEG, PNG, WebP or PDF, with no
+  // scripts or hidden data. From here on the cleaned copy is the file (stored and read by OCR).
+  let safe;
+  try {
+    safe = await inspectUpload(req.file.buffer, req.file.mimetype, ["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+  } catch (err) {
+    if (err.status === 400) {
+      err.message = `${err.message} Upload a photo or PDF of the receipt.`;
+    }
     throw err;
   }
+  req.file.buffer = safe.buffer;
+  req.file.mimetype = safe.mimetype;
 }
 
 function notFound() {
@@ -107,7 +114,7 @@ function notFound() {
 /** Upload a receipt and return its OCR draft, recording the scan when possible. */
 router.post("/scan", requireRole(...SCAN_ROLES), scanLimiter, receiptUpload, async (req, res, next) => {
   try {
-    requireFile(req);
+    await requireFile(req);
     const ocrBytes = await bytesForOcr(req.file);
     // Store first: if OCR fails, the image is still on disk and the user can
     // fall back to manual entry against a real receiptImageURL rather than
@@ -140,7 +147,7 @@ router.post("/scan", requireRole(...SCAN_ROLES), scanLimiter, receiptUpload, asy
  */
 router.post("/scans", requireRole(...SCAN_ROLES), scanLimiter, receiptUpload, async (req, res, next) => {
   try {
-    requireFile(req);
+    await requireFile(req);
     const { buffer, mimetype } = req.file;
     const ocrBytes = await bytesForOcr(req.file);
     const receiptImageURL = await storeReceiptImage(buffer, mimetype);

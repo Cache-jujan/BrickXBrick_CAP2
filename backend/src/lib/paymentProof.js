@@ -4,13 +4,13 @@
 // random UUID, never the uploaded file name. What goes into clientPayments.proofUrl is the
 // stored <R2_PUBLIC_BASE_URL>/<key> form; the API signs it on the way out (middleware/r2Urls.js).
 //
-//   checkProofFile(file)           throws a 400 unless the file is a real JPEG, PNG, WebP or PDF
+//   checkProofFile(file)           throws a 400 unless the file is a real JPEG, PNG, WebP or PDF; returns the cleaned copy
 //   storePaymentProof(buf, mime)   validate again, write to R2, return the stored URL
 //   deletePaymentProof(url)        remove one of our proofs (cleanup; never throws)
 
 const crypto = require("crypto");
 const r2 = require("./r2");
-const { hasValidReceiptSignature } = require("./photoValidation");
+const { inspectUpload } = require("./fileSafety");
 
 const KEY_PREFIX = "payment-proofs";
 
@@ -40,24 +40,25 @@ function isAllowedProofMime(mime) {
   return Object.prototype.hasOwnProperty.call(EXTENSION_BY_MIME, normalizeMime(mime));
 }
 
-/** Throws a 400 unless `file` ({ buffer, mimetype }) is a non-empty JPEG, PNG, WebP or PDF whose bytes match its type. */
-function checkProofFile(file) {
+/**
+ * Throws a 400 unless `file` ({ buffer, mimetype }) is a real JPEG, PNG, WebP or PDF with nothing
+ * hidden in it (see lib/fileSafety.js). Resolves { buffer, mimetype }: the cleaned copy to store.
+ */
+async function checkProofFile(file) {
   if (!file || !file.buffer || file.buffer.length === 0) throw badRequest("The file is empty. Choose the photo or PDF again.");
   const mime = normalizeMime(file.mimetype);
   if (!isAllowedProofMime(mime)) throw badRequest("Upload the proof as a JPG, PNG, WebP or PDF file.");
   if (file.buffer.length > MAX_PROOF_BYTES) throw badRequest("The file is larger than 10 MB.");
-  // The declared type is only a claim: a text, HTML or zip file renamed to .jpg fails here.
-  if (!hasValidReceiptSignature(file.buffer, mime)) {
-    throw badRequest("The file contents don't match its type. Upload a real JPG, PNG, WebP or PDF.");
-  }
-  return mime;
+  // The declared type is only a claim: the bytes must really be that type, and are cleaned.
+  const safe = await inspectUpload(file.buffer, mime, Object.keys(EXTENSION_BY_MIME));
+  return { buffer: safe.buffer, mimetype: safe.mimetype };
 }
 
 /** Validate and write the file to R2; returns the URL to store in clientPayments.proofUrl. */
 async function storePaymentProof(buffer, mimeType) {
-  const mime = checkProofFile({ buffer, mimetype: mimeType });
-  const key = `${KEY_PREFIX}/${crypto.randomUUID()}.${EXTENSION_BY_MIME[mime]}`;
-  return r2.putObject(key, buffer, mime);
+  const safe = await checkProofFile({ buffer, mimetype: mimeType });
+  const key = `${KEY_PREFIX}/${crypto.randomUUID()}.${EXTENSION_BY_MIME[safe.mimetype]}`;
+  return r2.putObject(key, safe.buffer, safe.mimetype);
 }
 
 /** Delete a stored proof (one this module wrote). Never throws: it is cleanup after a failed save. */
