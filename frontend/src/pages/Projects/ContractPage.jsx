@@ -796,6 +796,7 @@ export function ContractPage() {
       {dialog && (
         <div className="modal-overlay" role="presentation" onClick={() => !busy && setDialog(null)}>
           <div className="modal contract-modal" role="dialog" aria-modal="true" aria-labelledby="contract-dialog-title" onClick={(e) => e.stopPropagation()}>
+            <div className="contract-modal-body">
             {dialog === "payment" && payFigures && (
               <>
                 <h2 id="contract-dialog-title" className="modal-title">{t("contract.payment_title")}</h2>
@@ -932,6 +933,7 @@ export function ContractPage() {
               </>
             )}
             {actionError && <Banner tone="error" title={actionError} />}
+            </div>
             <div className="modal-actions">
               <Button variant="secondary" onClick={() => setDialog(null)} disabled={Boolean(busy)}>{t("contract.cancel")}</Button>
               {dialog === "payment" && (

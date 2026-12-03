@@ -108,15 +108,23 @@
 .contract-modal {
   max-width: 640px;
   max-height: calc(100vh - 2 * var(--space-5));
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding-bottom: 0;
 }
 
+/* Only the form scrolls; Cancel and Record payment stay pinned below it. */
+.contract-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--space-3);
+}
+
 .contract-modal .modal-actions {
-  position: sticky;
-  bottom: 0;
+  flex: 0 0 auto;
   background: var(--color-surface);
-  margin-top: var(--space-3);
+  margin-top: 0;
   padding: var(--space-3) 0 var(--space-5);
   border-top: 1px solid var(--color-border);
 }
