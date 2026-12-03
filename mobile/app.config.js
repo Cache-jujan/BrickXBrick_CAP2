@@ -120,6 +120,14 @@ const config = {
         cameraPermission: "Allow $(PRODUCT_NAME) to access your camera to capture receipts.",
       },
     ],
+    [
+      // The in-app camera for "Scan several" (app/expense/batch-capture.tsx). Photos only: no microphone.
+      "expo-camera",
+      {
+        cameraPermission: "Allow $(PRODUCT_NAME) to access your camera to capture receipts.",
+        recordAudioAndroid: false,
+      },
+    ],
   ],
   experiments: {
     typedRoutes: true,
