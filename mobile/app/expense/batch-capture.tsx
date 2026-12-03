@@ -57,10 +57,10 @@ export default function BatchCaptureScreen() {
   const onlineRef = useRef(isOnline);
   onlineRef.current = isOnline;
 
-  // A Purchaser's receipts wait on Turn In. A Site Manager has no such tab: Done takes them to their
-  // Requests screen, not the Tasks list.
+  // A Purchaser's receipts wait on Turn In. A Site Manager has no such tab: Done takes them to To Buy,
+  // where the receipts show as being read.
   const isSiteManager = getSession()?.user.role === "Site Manager";
-  const afterSnap = isSiteManager ? ("/site-manager/my-requests" as Href) : ("/turn-in" as Href);
+  const afterSnap = isSiteManager ? ("/" as Href) : ("/turn-in" as Href);
 
   // The same context capture.tsx builds for "snap now": split mode, no request picked.
   const scanContext = useCallback(
