@@ -15,6 +15,7 @@ const {
 } = require("../lib/roleLimits");
 // Only Gmail addresses are accepted here: 6 to 30 letters, digits or dots before @gmail.com.
 const GMAIL_RE = /^[a-z0-9.]{6,30}@gmail\.com$/;
+const EMAIL_TAKEN_MESSAGE = "An account with this email already exists.";
 
 const router = express.Router();
 router.use(requireAuth, requireRole("System Administrator"));
@@ -65,9 +66,9 @@ router.post("/", async (req, res) => {
 
   let authUserId;
   try {
-    const dup = await query("SELECT 1 FROM Users WHERE email = $1", [email]);
+    const dup = await query("SELECT 1 FROM Users WHERE LOWER(email) = $1", [email]);
     if (dup.rowCount > 0) {
-      return res.status(400).json({ error: "That email already has an account" });
+      return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE, field: "email" });
     }
 
     // Refuse before sending an invitation when the role is already full.
@@ -107,6 +108,10 @@ router.post("/", async (req, res) => {
   } catch (err) {
     if (authUserId) await supabaseAdmin.auth.admin.deleteUser(authUserId);
     if (err.roleFull) return res.status(409).json(err.roleFull);
+    // Two admins adding the same email at the same moment: the unique index decides (users_email_lower_uq).
+    if (err.code === "23505" && /email/i.test(err.constraint || "")) {
+      return res.status(409).json({ error: EMAIL_TAKEN_MESSAGE, field: "email" });
+    }
     console.error("Request failed:", err);
     res.status(500).json({ error: "Something went wrong. Please try again." });
   }

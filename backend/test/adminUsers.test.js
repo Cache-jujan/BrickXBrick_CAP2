@@ -29,14 +29,20 @@ const state = {
   activeInRole: {}, // active accounts per role, for the account limits
   calls: [],
   me: { id: "admin-1", role: "System Administrator" },
+  emailTaken: false, // the duplicate-email pre-check finds an account
+  insertError: null, // thrown by the INSERT (e.g. a unique violation)
+  deletedAuthUsers: [],
 };
 
 /** Record SQL calls and return user and open-work fixtures for the admin route tests. */
 async function fakeQuery(sql, params = []) {
   const text = String(sql).replace(/\s+/g, " ").trim().toLowerCase();
   state.calls.push({ text, params });
-  if (text.startsWith("select 1 from users where email")) return { rowCount: 0, rows: [] };
+  if (text.startsWith("select 1 from users where lower(email)")) {
+    return state.emailTaken ? { rowCount: 1, rows: [{ "?column?": 1 }] } : { rowCount: 0, rows: [] };
+  }
   if (text.startsWith("insert into users")) {
+    if (state.insertError) throw state.insertError;
     return { rowCount: 1, rows: [{ userid: "new-1", name: params[0], email: params[1], role: params[3], status: "Active" }] };
   }
   if (text.startsWith("select userid, name, email, role, status, supabaseuserid from users")) {
@@ -76,6 +82,10 @@ stub("../src/lib/supabaseAdmin", {
           supabase.inviteOpts.push(opts);
           return { data: { user: { id: "auth-1" } }, error: null };
         },
+        deleteUser: async (id) => {
+          state.deletedAuthUsers.push(id);
+          return { data: {}, error: null };
+        },
         updateUserById: async (id, attrs) => {
           supabase.passwordUpdates.push({ id, attrs });
           return { data: {}, error: null };
@@ -112,6 +122,9 @@ function reset({ confirmed = true, status = "Active" } = {}) {
   state.openTasks = 0;
   state.openRequests = 0;
   state.activeInRole = {};
+  state.emailTaken = false;
+  state.insertError = null;
+  state.deletedAuthUsers.length = 0;
   state.calls.length = 0;
   state.me = { id: "admin-1", role: "System Administrator" };
   supabase.recovery.length = 0;
@@ -320,4 +333,38 @@ test("the System Administrator reads and changes the limits; bad numbers and oth
   state.me = { id: "gm-1", role: "General Manager" };
   assert.equal((await call("GET", "/api/admin/users/limits")).status, 403);
   assert.equal((await call("PATCH", "/api/admin/users/limits", { limits: { "Project Manager": 3 } })).status, 403);
+});
+
+
+// 4. C2: a duplicate email is a friendly 409, whatever the capital letters
+
+test("an email that already has an account (in any case) is refused with a clear 409", async () => {
+  reset();
+  state.emailTaken = true;
+  const res = await call("POST", "/api/admin/users", { name: "Ana Reyes", email: "Ana.Reyes01@Gmail.com", role: "Purchaser" });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  assert.equal(res.body.error, "An account with this email already exists.");
+  assert.equal(res.body.field, "email");
+  const check = state.calls.find((c) => c.text.startsWith("select 1 from users where lower(email)"));
+  assert.deepEqual(check.params, ["ana.reyes01@gmail.com"], "the lookup uses the lower-cased email");
+  assert.equal(supabase.invites.length, 0, "no invitation sent");
+});
+
+test("two admins adding the same email at once: the database's unique error becomes the same 409 and the invite is undone", async () => {
+  reset();
+  state.insertError = Object.assign(new Error("duplicate key value violates unique constraint"), {
+    code: "23505",
+    constraint: "users_email_lower_uq",
+  });
+  const res = await call("POST", "/api/admin/users", { ...NEW_ACCOUNT, role: "Purchaser" });
+  assert.equal(res.status, 409, JSON.stringify(res.body));
+  assert.equal(res.body.error, "An account with this email already exists.");
+  assert.deepEqual(state.deletedAuthUsers, ["auth-1"], "the Supabase user created for the invite is removed");
+});
+
+test("any other database failure while creating an account is still a plain 500", async () => {
+  reset();
+  state.insertError = Object.assign(new Error("boom"), { code: "23505", constraint: "users_supabaseuserid_key" });
+  const res = await call("POST", "/api/admin/users", { ...NEW_ACCOUNT, role: "Purchaser" });
+  assert.equal(res.status, 500);
 });

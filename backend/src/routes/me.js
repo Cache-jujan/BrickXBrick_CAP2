@@ -46,6 +46,10 @@ router.patch("/profile", async (req, res, next) => {
     const u = result.rows[0];
     res.json({ user: { id: u.userid, name: u.name, username: u.username, email: u.email, role: u.role } });
   } catch (err) {
+    // Two people can't share a username, whatever the capital letters (users_username_lower_uq).
+    if (err.code === "23505" && /username/i.test(err.constraint || "")) {
+      return res.status(409).json({ error: "That username is already taken.", field: "username" });
+    }
     next(err);
   }
 });
