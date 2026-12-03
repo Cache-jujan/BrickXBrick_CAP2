@@ -15,6 +15,7 @@ const r2 = require("./r2");
 const { isUUID } = require("./uuid");
 const { text: cleanTypedText } = require("./inputRules");
 const { notify } = require("./notify");
+const { isClockSuspect, readLastServerSeenAt } = require("./clockCheck");
 
 const SLOTS = ["Morning", "Midday", "EndOfDay"];
 const SLOT_LABEL = { Morning: "Morning", Midday: "Midday", EndOfDay: "End of day" };
@@ -120,7 +121,8 @@ function cleanText(value, field, { required, max }) {
 /**
  * Validates and normalises a check-in. Pure. `now` is injectable for tests.
  * Returns { clientSubmissionId, projectId, slot, capturedAt (Date), checkinDate,
- *           minutes, siteStatus, summary, issues, needsPmAction, taskIds, photoUrls }.
+ *           minutes, siteStatus, summary, issues, needsPmAction, taskIds, photoUrls,
+ *           lastServerSeenAt (Date, or null when missing/garbage/future: then not checked) }.
  */
 function normalizeCheckin(input, now = new Date()) {
   const data = input || {};
@@ -177,6 +179,7 @@ function normalizeCheckin(input, now = new Date()) {
     needsPmAction,
     taskIds: [...new Set(taskIds)],
     photoUrls: [...new Set(photoUrls)],
+    lastServerSeenAt: readLastServerSeenAt(data.lastServerSeenAt, now),
   };
 }
 
@@ -286,19 +289,22 @@ async function submitCheckin({ user, input, verifyPhoto, now = new Date() }, dep
   }
 
   const windows = await loadWindows(query);
-  const onTime = isOnTime(data.slot, data.minutes, windows);
+  // N1: a phone clock turned back never earns "on time". The server decides.
+  const clockSuspect = isClockSuspect({ capturedAt: data.capturedAt, lastServerSeenAt: data.lastServerSeenAt, now });
+  const onTime = !clockSuspect && isOnTime(data.slot, data.minutes, windows);
 
   try {
     const checkin = await withTransaction(async (client) => {
       const inserted = await client.query(
         `INSERT INTO daily_progress_checkins
            (clientSubmissionId, projectId, submittedBy, checkinDate, slot, capturedAt,
-            siteStatus, summary, issues, needsPmAction, onTime)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            siteStatus, summary, issues, needsPmAction, onTime, lastServerSeenAt, clockSuspect)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING *`,
         [
           data.clientSubmissionId, data.projectId, user.id, data.checkinDate, data.slot, data.capturedAt,
           data.siteStatus, data.summary, data.issues, data.needsPmAction, onTime,
+          data.lastServerSeenAt, clockSuspect,
         ]
       );
       const row = inserted.rows[0];
@@ -396,7 +402,7 @@ async function loadCheckinDetail(user, checkinId, { query = db.query } = {}) {
   if (!isUUID(checkinId)) throw new CheckinError(404, "CHECKIN_NOT_FOUND", "Check-in not found");
   const found = await query(
     `SELECT c.checkinId, c.projectId, p.name AS projectName, c.slot, to_char(c.checkinDate, 'YYYY-MM-DD') AS day,
-            c.capturedAt, c.submittedAt, c.siteStatus, c.summary, c.issues, c.needsPmAction, c.onTime,
+            c.capturedAt, c.submittedAt, c.siteStatus, c.summary, c.issues, c.needsPmAction, c.onTime, c.clockSuspect,
             r.decision, r.comment AS reviewComment, r.reviewedAt, ru.name AS reviewedByName
        FROM daily_progress_checkins c
        JOIN projects p ON p.projectId = c.projectId
@@ -427,6 +433,7 @@ async function loadCheckinDetail(user, checkinId, { query = db.query } = {}) {
     issues: r.issues,
     needsPmAction: r.needspmaction,
     onTime: r.ontime,
+    clockSuspect: r.clocksuspect === true,
     photos: photos.rows.map((x) => x.photourl),
     tasks: tasks.rows.map((x) => ({ taskId: x.taskid, taskName: x.taskname })),
     review: r.decision
@@ -465,7 +472,7 @@ async function loadProjectCheckins(projectId, { from, to, now = new Date(), quer
 
   const rows = await query(
     `SELECT c.checkinId, c.slot, to_char(c.checkinDate, 'YYYY-MM-DD') AS day, c.capturedAt, c.submittedAt,
-            c.siteStatus, c.summary, c.issues, c.needsPmAction, c.onTime,
+            c.siteStatus, c.summary, c.issues, c.needsPmAction, c.onTime, c.clockSuspect,
             u.name AS submittedByName,
             r.decision, r.comment AS reviewComment, r.reviewedAt, ru.name AS reviewedByName
        FROM daily_progress_checkins c
@@ -501,6 +508,7 @@ async function loadProjectCheckins(projectId, { from, to, now = new Date(), quer
     issues: r.issues,
     needsPmAction: r.needspmaction,
     onTime: r.ontime,
+    clockSuspect: r.clocksuspect === true,
     photos: photos.rows.filter((x) => x.checkinid === r.checkinid).map((x) => x.photourl),
     tasks: tasks.rows.filter((x) => x.checkinid === r.checkinid).map((x) => ({ taskId: x.taskid, taskName: x.taskname })),
     review: r.decision

@@ -12,6 +12,7 @@
 const db = require("./db");
 const r2 = require("./r2");
 const { notifySafely } = require("./notify");
+const { isClockSuspect, readLastServerSeenAt } = require("./clockCheck");
 const { PRECONSTRUCTION_MESSAGE, isBlockedByPreconstruction } = require("./procurementGate");
 
 class TaskProgressError extends Error {
@@ -53,6 +54,11 @@ async function getTaskForUser(user, taskId, query = db.query) {
  * sync alike). It is checked before the photo is stored, and again under the
  * task lock so two phones cannot race past it. After the PM Flags it, the
  * Site Manager can submit again.
+ *   input.capturedAt           optional, sync only: when the phone says it was taken
+ *   input.lastServerSeenAt     optional, sync only: newest server time the phone had heard.
+ *                              capturedAt earlier than it (2 min slack) = clockSuspect.
+ *                              The update is still accepted; the server arrival time
+ *                              (createdAt) is the truth. See lib/clockCheck.js.
  *   deps                       { query, withTransaction } for tests
  * Returns { log, replayed }. replayed is true when this clientSubmissionId
  * was already saved by the same user for the same task.
@@ -61,6 +67,11 @@ async function submitTaskProgress(input, deps = {}) {
   const query = deps.query || db.query;
   const withTransaction = deps.withTransaction || db.withTransaction;
   const { user, taskId, clientSubmissionId, note, photoUrl, uploadPhoto, beforeWrite } = input;
+  const now = input.now || new Date();
+  const capturedAt = input.capturedAt ? new Date(input.capturedAt) : null;
+  const storedCapturedAt = capturedAt && !Number.isNaN(capturedAt.getTime()) ? capturedAt : null;
+  const lastServerSeenAt = readLastServerSeenAt(input.lastServerSeenAt, now);
+  const clockSuspect = isClockSuspect({ capturedAt: storedCapturedAt, lastServerSeenAt, now });
 
   const task = await getTaskForUser(user, taskId, query);
 
@@ -108,10 +119,12 @@ async function submitTaskProgress(input, deps = {}) {
 
       const insertResult = await client.query(
         `INSERT INTO task_progress_log
-            (taskId, submittedBy, clientSubmissionId, photoEvidenceURL, note)
-         VALUES ($1, $2, $3, $4, $5)
+            (taskId, submittedBy, clientSubmissionId, photoEvidenceURL, note,
+             capturedAt, lastServerSeenAt, clockSuspect)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING *`,
-        [taskId, user.id, clientSubmissionId, photoEvidenceURL, note || null]
+        [taskId, user.id, clientSubmissionId, photoEvidenceURL, note || null,
+         storedCapturedAt, lastServerSeenAt, clockSuspect]
       );
 
       // Tell the PM there is a photo waiting for review. Same transaction, and

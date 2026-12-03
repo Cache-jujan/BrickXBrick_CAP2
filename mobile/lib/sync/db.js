@@ -33,6 +33,9 @@ function resolveMaxPending() {
 }
 const MAX_PENDING = resolveMaxPending();
 
+// N1: where lib/sync/server-clock.js keeps { serverTimeMs, deviceTimeMs } in app_kv.
+export const SERVER_CLOCK_KEY = "server_clock";
+
 let db = null;
 
 // one connection, kept for the life of the app
@@ -73,7 +76,8 @@ export function initDb() {
       created_at    TEXT NOT NULL,
       synced_at     TEXT,
       reject_code   TEXT,
-      reject_message TEXT
+      reject_message TEXT,
+      last_server_seen_at TEXT
     );
   `);
   exec(`
@@ -87,7 +91,8 @@ export function initDb() {
       created_at       TEXT NOT NULL,
       sync_status      TEXT NOT NULL DEFAULT 'PENDING',
       error_code       TEXT,
-      error_message    TEXT
+      error_message    TEXT,
+      last_server_seen_at TEXT
     );
   `);
   // Daily check-ins (Site Manager). Photos are files in the documents folder
@@ -110,7 +115,8 @@ export function initDb() {
       created_at        TEXT NOT NULL,
       sync_status       TEXT NOT NULL DEFAULT 'PENDING',
       error_code        TEXT,
-      error_message     TEXT
+      error_message     TEXT,
+      last_server_seen_at TEXT
     );
   `);
   // Offline-first (app opens and shows your work with no connection):
@@ -164,7 +170,29 @@ export function initDb() {
       synced_at  TEXT
     );
   `);
+  // N1: phones that already have these tables get the new column. Safe on every start.
+  for (const table of ["offline_expenses", "offline_task_updates", "offline_checkins"]) {
+    addColumnIfMissing(table, "last_server_seen_at", "TEXT");
+  }
   purgeExpired();
+}
+
+// ALTER TABLE ... ADD COLUMN fails if the column exists, so look first.
+function addColumnIfMissing(table, column, type) {
+  const columns = all(`PRAGMA table_info(${table});`);
+  if (!columns.some((c) => c.name === column)) exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type};`);
+}
+
+// N1: the newest server time this phone has heard (ISO text), or null if it never
+// reached the server. Saved on each queued row so the server can spot a clock
+// turned back. Never throws: a queue write must not fail because of this.
+function lastServerSeenNow() {
+  try {
+    const saved = JSON.parse(kvGet(SERVER_CLOCK_KEY) || "null");
+    return Number.isFinite(saved?.serverTimeMs) ? new Date(saved.serverTimeMs).toISOString() : null;
+  } catch {
+    return null;
+  }
 }
 
 // Tidy up finished business older than 72 hours (rejected and synced rows).
@@ -305,9 +333,9 @@ export function queueExpense(uuid, payload) {
   if (!canEnqueue().allowed) return false;
 
   run(
-    `INSERT OR IGNORE INTO offline_expenses (uuid, payload, status, created_at)
-     VALUES (?, ?, 'pending', ?);`,
-    [uuid, JSON.stringify(payload), new Date().toISOString()]
+    `INSERT OR IGNORE INTO offline_expenses (uuid, payload, status, created_at, last_server_seen_at)
+     VALUES (?, ?, 'pending', ?, ?);`,
+    [uuid, JSON.stringify(payload), new Date().toISOString(), lastServerSeenNow()]
   );
   return true;
 }
@@ -397,9 +425,9 @@ export function queueTaskUpdate({ updateId, taskId, userId, photoPath, note }) {
       d.runSync("DELETE FROM offline_task_updates WHERE task_id = ? AND sync_status = 'PENDING';", [taskId]);
       d.runSync(
         `INSERT INTO offline_task_updates
-           (update_id, task_id, user_id, photo_path, note, created_at, sync_status)
-         VALUES (?, ?, ?, ?, ?, ?, 'PENDING');`,
-        [updateId, taskId, userId, photoPath, note ?? null, new Date().toISOString()]
+           (update_id, task_id, user_id, photo_path, note, created_at, sync_status, last_server_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?);`,
+        [updateId, taskId, userId, photoPath, note ?? null, new Date().toISOString(), lastServerSeenNow()]
       );
       d.execSync("COMMIT;");
     } catch (error) {
@@ -535,11 +563,12 @@ export function queueCheckin({
       d.runSync(
         `INSERT INTO offline_checkins
            (client_id, user_id, project_id, checkin_date, slot, captured_at, site_status, summary, issues,
-            needs_pm_action, task_ids, photo_paths, created_at, sync_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING');`,
+            needs_pm_action, task_ids, photo_paths, created_at, sync_status, last_server_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?);`,
         [
           clientId, userId, projectId, checkinDate, slot, capturedAt, siteStatus, summary, issues,
           needsPmAction ? 1 : 0, JSON.stringify(taskIds), JSON.stringify(photoPaths), new Date().toISOString(),
+          lastServerSeenNow(),
         ]
       );
       d.execSync("COMMIT;");

@@ -32,6 +32,8 @@ const { checkBudget, loadRemainingBudgetCents, SUBMIT_NOTE_MAX } = require("../l
 const { screenOrFlag } = require("../lib/screenExpense");
 const { submitTaskProgress, taskPhotoExists, TaskProgressError } = require("../lib/taskProgress");
 const { submitCheckin, checkinPhotoExists, CheckinError } = require("../lib/dailyCheckin");
+const { flagSuspectExpense } = require("../lib/clockCheck");
+const { text, InputError } = require("../lib/inputRules");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -55,6 +57,18 @@ class SyncRetry extends Error {}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// N1: the phone's two clock stamps for one item, as text. A value that is not
+// text (or absurdly long) is dropped, never rejected: an old or odd app version
+// is simply not clock-checked. lib/clockCheck.js decides what the text means.
+function stampText(value) {
+  try {
+    return text(value, { field: "timestamp", max: 40 });
+  } catch (error) {
+    if (error instanceof InputError) return null;
+    throw error;
+  }
+}
+
 // One queue, three kinds of items, each owned by one role.
 const ROLE_FOR_TYPE = { expense: "Purchaser", task_update: "Site Manager", daily_checkin: "Site Manager" };
 
@@ -66,7 +80,7 @@ async function alreadySynced(uuid) {
 // Process ONE queued expense. Returns the new expenseID (null if a concurrent
 // request had already saved this uuid), or throws SyncReject.
 // Mirrors POST /api/expenses: validate -> normalize -> insert -> screen.
-async function syncExpense(user, uuid, data) {
+async function syncExpense(user, uuid, data, stamps = {}) {
   const {
     ticketID,
     projectID: bodyProjectID,
@@ -232,6 +246,9 @@ async function syncExpense(user, uuid, data) {
   // The expense is committed; a screening failure must not undo it or make the
   // phone think it was rejected. It records a Screening_Failed flag instead.
   await screenOrFlag(expenseID);
+  // N1: a turned-back phone clock puts the (already saved) expense in the PM's
+  // flagged queue. Never throws: a failed flag write is logged, the expense stays.
+  await flagSuspectExpense({ expenseId: expenseID, capturedAt: stamps.capturedAt, lastServerSeenAt: stamps.lastServerSeenAt });
   return expenseID;
 }
 
@@ -252,7 +269,7 @@ const TASK_REJECT_CODE = {
 // data = { taskId, photoUrl, note? }; the photo was uploaded first through
 // POST /api/tasks/:id/photo.
 // Returns nothing; throws SyncReject (never retried) or SyncRetry (retried).
-async function syncTaskUpdate(user, uuid, data) {
+async function syncTaskUpdate(user, uuid, data, stamps = {}) {
   const { taskId, photoUrl, note } = data || {};
 
   if (!UUID_RE.test(String(uuid))) {
@@ -275,6 +292,8 @@ async function syncTaskUpdate(user, uuid, data) {
       clientSubmissionId: uuid,
       note,
       photoUrl,
+      capturedAt: stamps.capturedAt,
+      lastServerSeenAt: stamps.lastServerSeenAt,
       // Rules the online route does not have: server wins if the project is no
       // longer Active, and the photo must be one this server stored for this task.
       beforeWrite: async (task) => {
@@ -327,11 +346,11 @@ const CHECKIN_REJECT_CODE = {
 // through POST /api/checkins/photo; data carries only their URLs.
 // data = { projectId, slot, capturedAt, siteStatus, summary, issues?,
 //          needsPmAction?, taskIds?, photoUrls? }
-async function syncDailyCheckin(user, uuid, data) {
+async function syncDailyCheckin(user, uuid, data, stamps = {}) {
   try {
     await submitCheckin({
       user,
-      input: { ...(data || {}), clientSubmissionId: uuid },
+      input: { ...(data || {}), clientSubmissionId: uuid, lastServerSeenAt: stamps.lastServerSeenAt },
       // Rule the online route does not have: each photo must really be in storage.
       verifyPhoto: async (url, projectId) => {
         try {
@@ -350,7 +369,10 @@ async function syncDailyCheckin(user, uuid, data) {
 }
 
 // POST /api/sync: batch of queued offline actions.
-// Body: { items: [ { uuid, type: "expense" | "task_update" | "daily_checkin", data: {...} }, ... ] }
+// Body: { items: [ { uuid, type: "expense" | "task_update" | "daily_checkin", data: {...},
+//                    capturedAt?, lastServerSeenAt? }, ... ] }
+// capturedAt / lastServerSeenAt (N1): the phone clock and the newest server time it had
+// heard; see lib/clockCheck.js. A daily check-in keeps its own capturedAt inside data.
 // Any signed-in user may call it; each item is checked against ITS OWN role
 // (expense: Purchaser, task_update and daily_checkin: Site Manager), so one wrong item never
 // blocks the good ones.
@@ -390,9 +412,10 @@ router.post("/", async (req, res, next) => {
           continue;
         }
 
-        if (type === "expense") await syncExpense(req.user, uuid, item.data);
-        else if (type === "daily_checkin") await syncDailyCheckin(req.user, uuid, item.data);
-        else await syncTaskUpdate(req.user, uuid, item.data);
+        const stamps = { capturedAt: stampText(item.capturedAt), lastServerSeenAt: stampText(item.lastServerSeenAt) };
+        if (type === "expense") await syncExpense(req.user, uuid, item.data, stamps);
+        else if (type === "daily_checkin") await syncDailyCheckin(req.user, uuid, item.data, stamps);
+        else await syncTaskUpdate(req.user, uuid, item.data, stamps);
         syncedIds.push(uuid);
       } catch (err) {
         if (err instanceof SyncRetry) {
