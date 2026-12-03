@@ -905,9 +905,14 @@ export function ContractPage() {
                         </button>
                       </div>
                     ) : (
-                      <Button type="button" variant="secondary" onClick={() => proofInput.current?.click()} disabled={Boolean(busy)}>
-                        {t("contract.proof_choose")}
-                      </Button>
+                      <button type="button" className="contract-proof-pick" onClick={() => proofInput.current?.click()} disabled={Boolean(busy)}>
+                        <svg className="contract-proof-pick-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 16V5" />
+                          <path d="M7.5 9.5 12 5l4.5 4.5" />
+                          <path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
+                        </svg>
+                        <span>{t("contract.proof_choose")}</span>
+                      </button>
                     )}
                     <p className="contract-proof-help">{t("contract.proof_help")}</p>
                     {proofProblem && <p className="contract-proof-error" role="alert">{proofProblem}</p>}
