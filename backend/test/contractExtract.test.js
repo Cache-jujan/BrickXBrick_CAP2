@@ -67,7 +67,7 @@ test("reads a stored and a deflated zip entry", () => {
 });
 
 test("something that is not a zip or a Word file is refused", () => {
-  assert.throws(() => docxToText(Buffer.from("not a zip at all, just text")), /not a valid \.docx/);
+  assert.throws(() => docxToText(Buffer.from("not a zip at all, just text")), /We could not open this file/);
   assert.throws(() => docxToText(zip("other.xml", "<a/>", 8)), /doesn't look like a Word document/);
 });
 

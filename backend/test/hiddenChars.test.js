@@ -82,7 +82,7 @@ test("BOM import skips a row whose numbers are too big for the database instead 
   const bom = await parseBomWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
   assert.deepEqual(bom.sections.flatMap((s) => s.items.map((i) => i.description)), ["Normal"]);
   assert.equal(bom.skippedRows.length, 3);
-  assert.match(bom.skippedRows[0].reason, /too large/);
+  assert.match(bom.skippedRows[0].reason, /too big/);
 });
 
 test("BOM edit validation refuses a line whose quantity times unit cost overflows the cost column", () => {
