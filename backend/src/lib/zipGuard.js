@@ -21,7 +21,7 @@ const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
 
 const ACTIVE_CONTENT_MESSAGE =
-  "This file contains macros or embedded objects. Save it as a plain .docx/.xlsx and upload again.";
+  "This file has macros or other files hidden inside it, so we cannot accept it. Open it, choose Save As, pick a plain Word (.docx) or Excel (.xlsx) file, then upload it again.";
 
 // Parts of an Office file that hold active content, by their path inside the zip.
 const ACTIVE_PARTS = [
@@ -69,11 +69,11 @@ function walkCentralDirectory(buf, eocd, visit) {
 function assertZipIsReasonable(buf, { maxEntries = MAX_ENTRIES, maxUnpackedBytes = MAX_UNPACKED_BYTES } = {}) {
   const eocd = findEocd(buf);
   if (eocd < 0) return;
-  if (buf.readUInt16LE(eocd + 10) > maxEntries) throw badRequest("The file contains too many parts to be a normal document.");
+  if (buf.readUInt16LE(eocd + 10) > maxEntries) throw badRequest("We could not use this file because it has too many parts, which is not normal for a document. Open it in Word or Excel, save it again under a new name, then try again.");
   let total = 0;
   walkCentralDirectory(buf, eocd, (entry) => {
     total += entry.size;
-    if (total > maxUnpackedBytes) throw badRequest("The file is too large once opened to be a normal document.");
+    if (total > maxUnpackedBytes) throw badRequest("We could not use this file because it is too large once opened. Save it again under a new name, then try again.");
   });
 }
 
@@ -91,7 +91,7 @@ function listZipEntries(buf) {
 /** The bytes of one file inside a zip, or null when it isn't there. Throws a 400 when the zip is unreadable. */
 function readZipEntry(buf, wantedName) {
   const eocd = findEocd(buf);
-  if (eocd < 0) throw badRequest("The file is not a valid .docx or .xlsx document.");
+  if (eocd < 0) throw badRequest("We could not open this file. Make sure it is a Word (.docx) or Excel (.xlsx) file. If it is, open it, save it again under a new name, then try again.");
 
   let found = null;
   walkCentralDirectory(buf, eocd, (entry) => {
@@ -101,10 +101,10 @@ function readZipEntry(buf, wantedName) {
   });
   if (!found) return null;
 
-  if (found.size > MAX_ENTRY_BYTES) throw badRequest("The document is too large to read.");
+  if (found.size > MAX_ENTRY_BYTES) throw badRequest("This file is too big for us to read. Remove extra pictures or pages, then try again.");
   const { localOffset, compressedSize, method } = found;
   if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== LOCAL) {
-    throw badRequest("The file is not a valid .docx or .xlsx document.");
+    throw badRequest("We could not open this file. Make sure it is a Word (.docx) or Excel (.xlsx) file. If it is, open it, save it again under a new name, then try again.");
   }
   const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
   const raw = buf.subarray(start, start + compressedSize);
@@ -113,10 +113,10 @@ function readZipEntry(buf, wantedName) {
     try {
       return zlib.inflateRawSync(raw, { maxOutputLength: MAX_ENTRY_BYTES });
     } catch {
-      throw badRequest("The document could not be read. Save it again and retry.");
+      throw badRequest("We could not read this file. Open it, save it again under a new name, then try again.");
     }
   }
-  throw badRequest("The document uses a compression this reader doesn't support.");
+  throw badRequest("We could not read this file. Open it, save it again under a new name, then try again.");
 }
 
 /** A Word file that loads its template from another location when it opens. */

@@ -130,7 +130,7 @@ function parseBomRows(rows) {
   const header = findHeader(rows);
   if (!header) {
     const err = new Error(
-      "This file doesn't look like a Bill of Materials: no header row with DESCRIPTION, QUANTITY, UNIT and UNIT COST was found."
+      "This file doesn't look like a Bill of Materials. We could not find the column titles DESCRIPTION, QUANTITY, UNIT and UNIT COST. Open the file, check that these four titles are in one row, then try again."
     );
     err.status = 400;
     throw err;
@@ -207,7 +207,7 @@ function parseBomRows(rows) {
         const scopeName = cleanText(valueAt(row, scopeCol));
         const nameOnRow = scopeName && normLabel(scopeName) !== normLabel(labelCell.text) ? scopeName : null;
         if (amount === null) {
-          rowWarnings.push({ row: r, message: `Row ${r}: "${cleanText(labelCell.text)}" has no amount and was ignored.` });
+          rowWarnings.push({ row: r, message: `Row ${r}: "${cleanText(labelCell.text)}" has no amount, so it was left out.` });
           continue;
         }
         if (nameOnRow) {
@@ -219,7 +219,7 @@ function parseBomRows(rows) {
             materialRowToSection.set(r, current);
             continue;
           }
-          rowWarnings.push({ row: r, message: `Row ${r}: an amount of ₱${amount} without a section name was ignored.` });
+          rowWarnings.push({ row: r, message: `Row ${r}: an amount of ₱${amount} has no section name, so it was left out.` });
           continue;
         }
         current.laborAmount = round2(amount);
@@ -228,7 +228,7 @@ function parseBomRows(rows) {
         continue;
       }
       if (!current) {
-        rowWarnings.push({ row: r, message: `Row ${r}: "${cleanText(labelCell.text)}" appears before any section and was ignored.` });
+        rowWarnings.push({ row: r, message: `Row ${r}: "${cleanText(labelCell.text)}" is above the first section, so it was left out.` });
         continue;
       }
       current.closed = true;
@@ -307,14 +307,14 @@ function parseBomRows(rows) {
     const problems = [];
     if (!description) problems.push("no description");
     if (quantity === null) problems.push("no quantity");
-    else if (quantity <= 0) problems.push("quantity is not more than 0");
+    else if (quantity <= 0) problems.push("quantity must be more than 0");
     if (!unit) problems.push("no unit");
     if (unitCost === null) problems.push("no unit cost");
-    else if (unitCost < 0) problems.push("unit cost is negative");
+    else if (unitCost < 0) problems.push("unit cost cannot be below 0");
     // Same limits as the edit screen and the database columns (12,2 and the 15,2 line cost).
-    if (quantity !== null && quantity >= MAX_FIGURE) problems.push("quantity is too large");
-    if (unitCost !== null && unitCost >= MAX_FIGURE) problems.push("unit cost is too large");
-    if (!problems.length && Math.round(quantity * unitCost * 100) / 100 >= MAX_LINE_COST) problems.push("cost is too large");
+    if (quantity !== null && quantity >= MAX_FIGURE) problems.push("quantity is too big");
+    if (unitCost !== null && unitCost >= MAX_FIGURE) problems.push("unit cost is too big");
+    if (!problems.length && Math.round(quantity * unitCost * 100) / 100 >= MAX_LINE_COST) problems.push("total cost is too big");
     if (problems.length) {
       skippedRows.push({ row: r, description: description || null, reason: problems.join(", ") });
       continue;
@@ -327,7 +327,7 @@ function parseBomRows(rows) {
 
     itemCount += 1;
     if (itemCount > MAX_ITEMS) {
-      const err = new Error(`The BOM has more than ${MAX_ITEMS} items; please check the file.`);
+      const err = new Error(`This file has more than ${MAX_ITEMS} items, which is too many to import at once. Check that you picked the right file, or split it into smaller files.`);
       err.status = 400;
       throw err;
     }
@@ -343,14 +343,14 @@ function parseBomRows(rows) {
     if (writtenCost !== null && Math.abs(writtenCost - item.quantity * item.unitCost) > 0.01) {
       rowWarnings.push({
         row: r,
-        message: `Row ${r} (${item.description}): the file's cost ₱${writtenCost} doesn't equal quantity × unit cost.`,
+        message: `Row ${r} (${item.description}): the file's cost ₱${writtenCost} does not match quantity × unit cost. Check this row.`,
       });
     }
     current.items.push(item);
   }
 
   if (itemCount === 0) {
-    const err = new Error("No material rows were found in this file.");
+    const err = new Error("We could not find any items to import in this file. Check that each item has a description, quantity, unit and unit cost, then try again.");
     err.status = 400;
     throw err;
   }
@@ -387,7 +387,7 @@ async function parseBomWorkbook(buffer) {
   try {
     await workbook.xlsx.load(buffer);
   } catch {
-    const err = new Error("The file could not be read as an Excel (.xlsx) workbook.");
+    const err = new Error("We could not open this file. Open it in Excel, choose Save As, pick \"Excel Workbook (.xlsx)\", then try again.");
     err.status = 400;
     throw err;
   }
@@ -412,7 +412,7 @@ async function parseBomWorkbook(buffer) {
       firstError = firstError || err;
     }
   }
-  throw firstError || Object.assign(new Error("The workbook has no sheets."), { status: 400 });
+  throw firstError || Object.assign(new Error("This Excel file has no pages (sheets) with any data in it."), { status: 400 });
 }
 
 module.exports = {
