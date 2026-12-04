@@ -158,10 +158,25 @@
 .pf-form .field {
   min-width: 0;
 }
-/* In the three-date row a long label can wrap to two lines. Keep every label at the top and
-   every date box at the bottom, so the three boxes line up whatever the label length. */
-.pf-form .create-project-row-3 .field-label {
-  margin-bottom: auto;
+/* Three-date row. Each field spans three shared rows: label, date box, error text. A label that
+   wraps to two lines only makes the label row taller for all three, and an error under one box
+   only makes the error row taller. The boxes stay level and never move when an error shows. */
+.pf-form .create-project-row-3 {
+  row-gap: var(--space-2);
+}
+.pf-form .create-project-row-3 .field {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  align-content: start;
+  margin-bottom: calc(var(--space-4) - var(--space-2)); /* the empty error row still has a gap above it */
+}
+@media (max-width: 640px) {
+  .pf-form .create-project-row-3 .field {
+    display: flex;
+    grid-row: auto;
+    margin-bottom: var(--space-4);
+  }
 }
 .pf-form .field-control {
   width: 100%;
