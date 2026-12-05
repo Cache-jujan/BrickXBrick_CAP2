@@ -490,7 +490,7 @@ export function BomPage() {
       {notice && <Banner tone="success" title={notice} />}
 
       {isGM && !projectClosed && draft && (!bom || bom.status === "Draft") && (
-        <BomDropZone compact onFile={handleDrop} onBrowse={chooseFile} onReject={setActionError} busy={busy === "import"} />
+        <BomDropZone compact wholePage onFile={handleDrop} onBrowse={chooseFile} onReject={setActionError} busy={busy === "import"} />
       )}
 
       {bom?.status === "Approved" && (
@@ -545,7 +545,7 @@ export function BomPage() {
           {isGM && !projectClosed ? (
             <>
               <p>{t("bom.import_help")}</p>
-              <BomDropZone onFile={handleDrop} onBrowse={chooseFile} onReject={setActionError} busy={busy === "import"} />
+              <BomDropZone wholePage onFile={handleDrop} onBrowse={chooseFile} onReject={setActionError} busy={busy === "import"} />
               <div className="bom-empty-actions">
                 <Button variant="ghost" onClick={startManual}>{t("bom.enter_by_hand")}</Button>
               </div>

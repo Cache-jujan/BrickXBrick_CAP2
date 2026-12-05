@@ -39,10 +39,10 @@ const upload = multer({
   fileFilter: (req, file, cb) => {
     const name = String(file.originalname || "").toLowerCase();
     if (!name.endsWith(".xlsx")) {
-      return cb(httpError(400, "Upload the BOM as an Excel .xlsx file (.xls and macro files .xlsm are not accepted)."));
+      return cb(httpError(400, "This file type is not accepted. Please use an Excel file that ends in .xlsx. Older .xls files and .xlsm files will not work. In Excel, choose Save As and pick \"Excel Workbook (.xlsx)\"."));
     }
     if (![XLSX_MIME, "application/octet-stream", ""].includes(file.mimetype)) {
-      return cb(httpError(400, `Unsupported file type: ${file.mimetype}. Upload an .xlsx file.`));
+      return cb(httpError(400, "This file type is not accepted. Please use an Excel file that ends in .xlsx."));
     }
     cb(null, true);
   },
@@ -50,7 +50,7 @@ const upload = multer({
 
 function sendError(res, err) {
   if (err instanceof multer.MulterError) {
-    const message = err.code === "LIMIT_FILE_SIZE" ? "The file is larger than 5 MB." : err.message;
+    const message = err.code === "LIMIT_FILE_SIZE" ? "This file is too big. The most we can take is 5 MB. Remove extra pictures or pages, then try again." : err.message;
     return res.status(400).json({ error: message });
   }
   if (err.code === "23503" && !err.status) {

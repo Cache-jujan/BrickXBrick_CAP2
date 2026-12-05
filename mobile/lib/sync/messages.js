@@ -21,6 +21,7 @@ const TASK_REASONS = {
 const CHECKIN_REASONS = {
   DUPLICATE_CHECKIN: "A check-in for this slot was already sent, so this one was not needed.",
   TOO_OLD: "This check-in was saved more than 3 days ago and can no longer be sent.",
+  CLOCK_AHEAD: "The phone's date or time was set ahead of the real time, so this check-in was not sent. Set Date & time to Automatic, then make the check-in again.",
   NOT_YOUR_PROJECT: "You are no longer the Site Manager of this project, so the check-in was not sent.",
   PROJECT_NOT_FOUND: "This project no longer exists.",
   PROJECT_NOT_ACTIVE: "This project is no longer active, so check-ins can't be added.",
@@ -35,6 +36,7 @@ const CHECKIN_REASONS = {
 const CHECKIN_REASON_KEYS = {
   DUPLICATE_CHECKIN: "sm.reject_checkin_duplicate",
   TOO_OLD: "sm.reject_checkin_too_old",
+  CLOCK_AHEAD: "sm.reject_checkin_clock_ahead",
   NOT_YOUR_PROJECT: "sm.reject_checkin_not_yours",
   PROJECT_NOT_FOUND: "sm.reject_checkin_project_missing",
   PROJECT_NOT_ACTIVE: "sm.reject_checkin_project_inactive",

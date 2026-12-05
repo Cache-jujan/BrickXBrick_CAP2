@@ -140,7 +140,7 @@ test("a plain document still passes and is read", () => {
 
 test("docxToText refuses a macro file renamed to .docx", () => {
   const macro = zipOf([{ name: "word/document.xml", content: BODY }, { name: "word/vbaProject.bin", content: "x" }]);
-  assert.throws(() => docxToText(macro), /contains macros or embedded objects/);
+  assert.throws(() => docxToText(macro), /macros or other files hidden inside/);
 });
 
 test("a non-zip is left to the real reader", () => {

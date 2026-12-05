@@ -138,7 +138,7 @@ function normalizeCheckin(input, now = new Date()) {
     throw new CheckinError(400, "INVALID_FIELDS", "capturedAt must be a date and time");
   }
   if (capturedAt.getTime() > now.getTime() + FUTURE_SKEW_MS) {
-    throw new CheckinError(400, "INVALID_FIELDS", "capturedAt can't be in the future. Check the phone's clock.");
+    throw new CheckinError(400, "CLOCK_AHEAD", "capturedAt can't be in the future. Check the phone's clock.");
   }
   if (now.getTime() - capturedAt.getTime() > MAX_AGE_MS) {
     throw new CheckinError(400, "TOO_OLD", "This check-in is more than 72 hours old and can no longer be sent.");
