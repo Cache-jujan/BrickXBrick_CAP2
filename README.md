@@ -27,29 +27,40 @@ Micro-construction firms (2–20 workers, 2–5 concurrent projects) in the Phil
 
 ## Core Features
 
-### 1. **Role-Based Access Control** (F1)
+### F1. User Management & Role-Based Access Control
+- Admin-managed account provisioning (no self-service sign-up)
+- Role assignment, login with lockout, and JWT session management
 - **General Manager** — oversees budgets, financial reports, approves blockchain verification
 - **Project Manager** — manages milestones, tickets, reviews flagged expenses
 - **Site Managers** — submit task progress, photo evidence, work updates in the field
 - **Purchaser** — submits receipts via OCR, allocates costs across projects, receives material requests
+- System Administrator role (handled by the FourLoop team during the pilot)
 
-### 2. **Project Initialization & Milestone Management** (F2, F3)
-- Create projects with budget targets and timelines
+### F2. Project Initialization
+- General Manager creates projects in Draft with budget targets and lifecycle dates
+- BOM import and approval, then activation (Draft, Active, Suspended, Completed, Cancelled)
+
+### F3. Milestone and Task Management
 - Define milestones and tasks assigned to Site Managers
 - Auto-calculate completion percentages and trigger schedule variance alerts
 
-### 3. **Structured Project Tickets** (F4)
+### F4. Project Ticket Management
 Replaces Messenger with **two ticket types**:
 - **Material Request tickets** → routed to Purchaser for procurement
 - **Work Item tickets** → routed to Site Managers for task execution
 - Full audit trail on every ticket status change
 
-### 4. **OCR-Powered Expense Submission** (F6)
+### F5. Task Progress Updates
+- Site Managers submit: completion percentage, photo evidence (JPEG/PNG, max 10 MB), issue reports
+- Project Manager acknowledges or flags with a reason
+- Offline queue-enabled for field work without connectivity
+
+### F6. Receipt Scanning & Expense Entry (OCR)
 - Purchaser captures receipt via camera, gallery, or PDF upload
 - Google Gemini automatically extracts fields (vendor, amount, date)
 - Manual confirmation before submission prevents extraction errors
 
-### 5. **BIR Compliance Validation** (F7)
+### F7. Receipt Validity Check
 Automatically verifies three required fields:
 - Tax Identification Number (TIN)
 - BIR Permit Number
@@ -59,44 +70,35 @@ Classifies receipts as:
 - **Formal-Tax-Deductible** — compliant with BIR audit standards
 - **Informal** — missing required fields
 
-### 6. **Split Receipt Allocation** (F8)
+### F8. Multi-Project Receipt Splitting
 - Single bulk receipt split across multiple active projects
 - Enforced mathematical reconciliation (no unallocated funds)
 - Tracks which cost belongs to which project
 
-### 7. **Multi-Layer Fraud Screening** (F9)
+### F9. Multi-Layer Expense Screening
 Three sequential automated checks before approval:
 1. **BIR Receipt Duplicate Check** — same receipt submitted twice?
 2. **Vendor List Validation** — vendor on approved list?
 3. **Ticket-Receipt Mismatch Detection** — does amount match the material request?
 
-### 8. **Offline-First Mobile Operation** (F10)
+### F10. Offline Operation and Data Synchronization
 - Site Managers and Purchaser can submit task updates and expenses **without internet**
 - SQLite-backed local queue stores up to **100 entries or 72 continuous hours**
 - Automatic sync when connection restored
 - Ideal for Northern Cebu construction sites with unreliable connectivity
 
-### 9. **Financial Analytics & Reporting** (F11)
+### F11. Financial Analytics and Reporting
 - Budget-vs-actual comparison charts
 - Cost variance analysis per project
 - BIR tax-deductible expense summary (only Formal-classified receipts)
 - Downloadable PDF financial reports
 - Real-time dashboard for General Manager
 
-### 10. **Blockchain Audit Trail** (F12)
+### F12. Blockchain Audit Trail
 - Every approved expense generates a **SHA-256 cryptographic hash**
 - Hash submitted to **private three-node Geth Proof-of-Authority blockchain**
 - General Manager can **verify** expense against on-chain record to prove tamper-proof integrity
 - Three validator nodes hosted on separate AWS EC2 instances for decentralization
-
-### 11. **Task Progress Updates with Photo Evidence** (F5)
-- Site Managers submit: completion percentage, photo evidence (JPEG/PNG, max 10 MB), issue reports
-- Offline queue-enabled for field work without connectivity
-
-### 12. **User Management & Role-Based Access Control** (F1)
-- Admin-managed account provisioning
-- Role assignment and session management
-- System Administrator role (handled by FourLoop team during pilot)
 
 ---
 
@@ -208,7 +210,7 @@ cd backend && npm run dev
 # Runs on http://localhost:3000
 
 # Terminal 2: Web Dashboard
-cd web && npm run dev
+cd frontend && npm run dev
 # Runs on http://localhost:5173
 
 # Terminal 3: Mobile App
@@ -291,51 +293,36 @@ The receipt is scanned first (`/api/receipts/scan`), then the expense is saved a
 ## Project Structure
 
 ```
-backend/
-├── prisma/
-│   ├── schema.prisma
-│   └── migrations/
+backend/                  Node.js + Express API
 ├── src/
-│   ├── modules/
-│   │   ├── auth/
-│   │   ├── projects/
-│   │   ├── tickets/
-│   │   ├── expenses/
-│   │   ├── tasks/
-│   │   └── blockchain/
-│   ├── middleware/
-│   │   ├── auth.js
-│   │   ├── upload.js
-│   │   ├── ocr.js
-│   │   ├── birValidator.js
-│   │   └── auditLog.js
-│   ├── config/
-│   │   ├── db.js
-│   │   └── blockchain.js
-│   └── app.js
-├── .env
-└── server.js
+│   ├── server.js         Entry point and route mounts
+│   ├── routes/           REST routes (projects, tickets, expenses, allocations, blockchain, ...)
+│   ├── lib/              Business logic (OCR, fraud screening, progress, R2 storage, ...)
+│   └── middleware/       auth.js, requireRole.js, r2Urls.js
+├── scripts/              Migration runner and one-off tools
+├── test/                 Backend tests
+└── Dockerfile
 
-web/
+frontend/                 React + Vite web dashboard (GM, PM, System Administrator)
 ├── src/
-│   ├── pages/
-│   │   ├── ProjectsPage.jsx
-│   │   ├── ExpensesPage.jsx
-│   │   ├── FinancialReportsPage.jsx
-│   │   └── AuditLogPage.jsx
-│   └── components/
+│   ├── api/              API clients
+│   ├── auth/  context/  routes/  i18n/  styles/  utils/
+│   ├── components/       Shared and per-feature components
+│   └── pages/            Admin, Blockchain, Dashboard, Expenses, Milestones, Projects, Reports, Tasks, Tickets, ...
+├── public/
+└── vercel.json
 
-mobile/
-├── app/
-│   ├── (auth)/
-│   │   └── login.jsx
-│   ├── (app)/
-│   │   ├── tasks.jsx
-│   │   ├── expenses.jsx
-│   │   └── offline-queue.jsx
-│   └── _layout.jsx
-└── services/
-    └── api.js
+mobile/                   React Native (Expo) Android app (Site Manager, Purchaser)
+├── app/                  Screens and routes (expo-router)
+├── components/
+├── hooks/  constants/
+└── lib/                  API client, offline sync queue, helpers
+
+blockchain/               Geth Proof-of-Authority nodes, cluster and AWS setup, verify scripts
+infra/db/                 Database migrations, seeds, checks and templates
+shared/                   Shared files (i18n, input limits, purchase-order)
+docs/                     Project notes, defense and test evidence
+docker-compose.yml        Local PostgreSQL container
 ```
 
 ---
